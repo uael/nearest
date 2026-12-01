@@ -98,8 +98,10 @@ fn iter<R>(n: u32, mut f: impl FnMut() -> R) {
 fn batched<I>(n: u32, mut setup: impl FnMut() -> I, mut f: impl FnMut(&mut I)) {
   for _ in 0..n {
     let mut input = setup();
-    measured(|| f(black_box(&mut input)));
-    drop(input);
+    if std::env::var_os("COUNT_SETUP_ONLY").is_none() {
+      measured(|| f(black_box(&mut input)));
+    }
+    drop(black_box(input));
   }
 }
 

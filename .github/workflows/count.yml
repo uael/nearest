@@ -57,7 +57,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        group: [build, read, edit, bytes, tree]
+        group: [edit]
         include:
           - group: build
             n: 3
@@ -91,12 +91,18 @@ jobs:
               echo "COUNT $b $s $((ir / ${{ matrix.n }}))"
             done
           done
+      # Without a toggle, whose end callgrind may miss on aarch64: the whole run, less the run of
+      # the setups and drops alone.
       - if: matrix.group == 'edit'
         run: |
           for s in v0.8.1 main branch; do
-            valgrind -q --tool=callgrind --toggle-collect='*measured*' --cache-sim=yes \
-              --branch-sim=yes --callgrind-out-file=cs.$s ./count-$s-${{ matrix.runner }}/count \
-              edit_move ${{ matrix.n }}
-            echo "CACHE $s $(grep -E '^events:' cs.$s) | $(grep -E '^(summary|totals):' cs.$s | head -1)"
-            callgrind_annotate --inclusive=yes cs.$s | grep '%' | head -24
+            for m in all setup; do
+              if [ $m = setup ]; then export COUNT_SETUP_ONLY=1; else unset COUNT_SETUP_ONLY; fi
+              valgrind -q --tool=callgrind --cache-sim=yes --branch-sim=yes \
+                --callgrind-out-file=cs.$s.$m ./count-$s-${{ matrix.runner }}/count edit_move ${{ matrix.n }}
+            done
+            grep -E '^events:' cs.$s.all
+            a=($(grep -E '^(summary|totals):' cs.$s.all | head -1)); b=($(grep -E '^(summary|totals):' cs.$s.setup | head -1))
+            out="DIFF $s"; for k in $(seq 1 $((${#a[@]} - 1))); do out="$out $(( (${a[$k]} - ${b[$k]}) ))"; done
+            echo "$out"
           done
