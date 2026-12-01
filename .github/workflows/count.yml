@@ -48,10 +48,36 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 install -y
           --no-install-recommends valgrind
       - run: |
-          for b in copy_compact edit_reverse; do
+          for b in build_list:3 build_func:3 build_small:3 read_sum:5 read_eval:5 copy_clone:5 \
+            copy_compact:5 copy_compact_edited:5 edit_bump:10 edit_reverse:10 edit_retain:10 \
+            edit_move:10 edit_push:10 edit_wrap:10 bytes_from:5 bytes_view_func:5 \
+            bytes_view_tree:3 bytes_view_table:5; do
+            n=${b#*:}; b=${b%:*}
             valgrind -q --tool=callgrind --toggle-collect='*measured*' --dump-instr=yes \
-              --callgrind-out-file=cg.$b count/target/release/count $b 10
-            echo "COUNT $b $(grep -E '^(summary|totals):' cg.$b | head -1)"
-            callgrind_annotate --auto=yes --show-percs=no --context=0 --threshold=100 cg.$b |
-              grep -E '^-- Auto-annotated source|^ *[0-9,]{5,} ' | sed "s/^/LINE $b /"
+              --compress-pos=no --compress-strings=no \
+              --callgrind-out-file=cg.$b count/target/release/count $b $n
+            ir=$(grep -E '^(summary|totals):' cg.$b | head -1 | awk '{print $2}')
+            echo "COUNT $b $((ir / n))"
           done
+      # The machine code of the reversal, each instruction with its count in 10 runs.
+      - run: |
+          objdump -d -C --no-show-raw-insn count/target/release/count > dis.txt
+          python3 - cg.edit_reverse dis.txt <<'PY'
+          import re, sys
+          cost, fn, skip = {}, '', False
+          for line in open(sys.argv[1]):
+              if line.startswith('fn='): fn = line[3:].strip()
+              elif line.startswith('calls='): skip = True
+              elif re.match(r'^0x[0-9a-f]+ ', line):
+                  if skip: skip = False; continue
+                  if 'reverse' in fn:
+                      a, _, ir = line.split()[:3]
+                      cost[int(a, 16)] = cost.get(int(a, 16), 0) + int(ir)
+          on = False
+          for line in open(sys.argv[2]):
+              m = re.match(r'^([0-9a-f]+) <(.*)>:', line)
+              if m: on = 'reverse' in m.group(2) and 'measured' in m.group(2)
+              elif on:
+                  m = re.match(r'^\s*([0-9a-f]+):\s*(.*)', line)
+                  if m: print('ASM %6d %s' % (cost.get(int(m.group(1), 16), 0), m.group(2)))
+          PY
