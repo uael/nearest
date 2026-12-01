@@ -93,4 +93,7 @@ jobs:
             a=($(grep -E '^(summary|totals):' cs.$s.all | head -1)); b=($(grep -E '^(summary|totals):' cs.$s.setup | head -1))
             out="DIFF $s"; for k in $(seq 1 $((${#a[@]} - 1))); do out="$out $(( (${a[$k]} - ${b[$k]}) ))"; done
             echo "$out"
+            for m in all setup; do
+              callgrind_annotate --threshold=100 cs.$s.$m | grep -E 'nearest|count::|mem(set|cpy|move)|alloc' | sed "s/^/SELF $s $m /"
+            done
           done
