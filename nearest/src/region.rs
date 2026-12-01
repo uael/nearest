@@ -207,10 +207,12 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   /// out (`*e.field() = ..` of such a type, a list of them as a slice, or a pinned view), since
   /// an assignment through it writes the padding as uninitialized bytes. It allocates nothing.
   ///
-  /// The bytes load back as a region if their pointees are in the order of a copy, which every
-  /// region that was built and not edited has (see [`from_bytes_in`](Self::from_bytes_in)), and
-  /// read with [`view`](crate::view) otherwise. A copy, `Region::new(&*r)` (or `new_in`), has
-  /// its bytes, in that order, without what edits left behind.
+  /// The bytes load back as a region if [`view`](crate::view) accepts them: if their pointees are
+  /// in the order of a copy (see [`from_bytes_in`](Self::from_bytes_in)), and its check does not
+  /// stop at its limit. Edits may move pointees out of that order, and so does a list built from
+  /// an iterator that yields more than its size hint, which moves after the pointees of its first
+  /// elements as it grows. A copy, `Region::new(&*r)` (or `new_in`), has the bytes in that order,
+  /// without what edits left behind.
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -240,15 +242,16 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   /// [`view`](crate::view) checks them. Nothing is rearranged: edits append after the image. The
   /// check of `puns` requires the pointees in the order of a copy, so that each is reached by
   /// one pointer, which the edits of a region rely on: what [`as_bytes`](Self::as_bytes)
-  /// returns for a region that was built, with gaps that no pointer reaches too. Bytes whose
-  /// pointees are shared, or out of that order, are refused, as `view` refuses them: save a copy
-  /// of an edited region, `Region::new(&*r)`, which is in that order.
+  /// returns for a copy, `Region::new(&*r)`, with gaps that no pointer reaches too. Bytes whose
+  /// pointees are shared, or out of that order, are refused, as `view` refuses them: save a copy,
+  /// which is in that order.
   ///
   /// # Errors
   /// In this order: [`Error::Invalid`] with [`puns::Error::Size`] for fewer bytes than a `T` or
   /// more than the limit of `T`, [`Error::Alloc`] if the allocator does not give a block for
   /// them, and [`Error::Invalid`] with what `puns` found if the copy is not the image of a valid
-  /// `T` in the order of a copy.
+  /// `T` in the order of a copy, or with [`puns::Error::Limit`] where its check stops, as
+  /// [`view`](crate::view#errors) says.
   pub fn from_bytes_in(bytes: &[u8], alloc: A) -> Result<Self, Error> {
     fits::<T>();
     if bytes.len() < size_of::<T>() || bytes.len() > limit::<T>() {
@@ -275,8 +278,8 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   /// struct Msg { id: u8, body: Near<str> }
   ///
   /// let r = Region::new(Msg::new(1, "hi"));
-  /// // SAFETY: the bytes come from `as_bytes` of a region of the same type, in this build, that
-  /// // was not edited.
+  /// assert!(nearest::view::<Msg>(r.as_bytes().unwrap()).is_ok());
+  /// // SAFETY: `from_bytes_in` accepts the bytes that `view` accepts, in this build.
   /// let back = unsafe { Region::<Msg>::from_bytes_unchecked_in(r.as_bytes().unwrap(), Global) };
   /// assert_eq!((back.id, &*back.body), (1, "hi"));
   /// ```
@@ -285,9 +288,9 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   /// In this build, [`from_bytes_in`](Self::from_bytes_in) would accept `bytes`: every offset
   /// and length is an `O` that `from_isize` makes (see [`Offset`](crate::Offset)), and the
   /// pointees are in the order of a copy, so each is reached by one pointer only, and overlaps no
-  /// other value: the bytes are a tree, which the edits of a region rely on. That is what
-  /// [`as_bytes`](Self::as_bytes) returned for a region of `T` that was built and not edited, in
-  /// a build with the same layout of `T` (this one, for example).
+  /// other value: the bytes are a tree, which the edits of a region rely on. Bytes that
+  /// `from_bytes_in` or [`view`](crate::view) accepted are such bytes in every build with the
+  /// same layout of `T`. The bytes of [`as_bytes`](Self::as_bytes) may not be: see there.
   ///
   /// # Panics
   /// If the allocator does not give a block for them.
@@ -380,7 +383,9 @@ impl<T: Eq, A: Allocator> Eq for Region<T, A> {}
 impl<T, A: Allocator + Unpin> Unpin for Region<T, A> {}
 
 /// With the `serde` feature: a region is its bytes, written with `serialize_bytes`: those of
-/// [`as_bytes`](Region::as_bytes) if they load back as the region, or else those of a copy. Like any image, they hold
+/// [`as_bytes`](Region::as_bytes) if they load back as the region, or else those of a copy. If
+/// the copy does not load either, where the check of [`view`](crate::view#errors) stops at its
+/// limit, it is a custom error of the serializer. Like any image, they hold
 /// the layout of the target, and distances and lengths in the byte order of their [`Offset`]
 /// (native-endian for `i16`, `i32`, `i64`).
 ///
@@ -408,7 +413,11 @@ impl<T: Flat, A: Allocator> ::serde::Serialize for Region<T, A> {
     }
     // A copy has its bytes, in the order of a copy.
     let copy = Region::<T>::new(&**self);
-    serializer.serialize_bytes(copy.as_bytes().unwrap_or_default())
+    let bytes = copy.as_bytes().unwrap_or_default();
+    if let Err(error) = crate::view::<T>(bytes) {
+      return Err(::serde::ser::Error::custom(error));
+    }
+    serializer.serialize_bytes(bytes)
   }
 }
 

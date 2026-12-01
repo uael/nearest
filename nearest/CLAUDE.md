@@ -260,7 +260,9 @@ What `puns` does with a value that holds a pointer:
   once every pointee is a valid value within the bytes, aligned for it, so a `&Near` from `puns`
   is one whose pointee `Deref` may read
   (`puns_reads_pointers_from_bytes_once_it_checked_their_pointees`, `tests/layouts.rs`). Those
-  follow pointers at any depth, with a stack that the types bound (`puns::AIM_PARTS`).
+  follow pointers without recursion with the depth of the data, and keep the pointees that wait
+  for their check in the frame of the check, which bounds them (`puns::AIM_PARTS`): past it,
+  they stop with `puns::Error::Limit`, valid bytes too (see Bytes).
 - It requires the pointees in the order of a copy, each after everything before it, with gaps
   allowed: so no pointee is shared, overlaps another value, or is reached by a cycle, and the
   bytes form a tree, which the edits of a region rely on (I4). The reads of `puns` give `&T` only,
@@ -675,8 +677,9 @@ pub const unsafe fn view_unchecked<T: Flat>(bytes: &[u8]) -> &T
   handle and `ListEdit`, and the pinned view (`Raw::pin`, which `iter_pin_mut` of a `ListEdit`
   calls). The region's own writers write initialized bytes only and keep the bytes of padding.
   Edits may leave pointees out of the order of a copy (a value set after the pointees of later
-  fields, a list that moved after its later siblings), so the bytes of an edited region may not
-  load as a region: before saving, `view` tells, and `Region::new(&*r)` is the copy that does, in
+  fields, a list that moved after its later siblings), and so may a list built from an iterator
+  that yields more than its size hint (it moves after the pointees of its first elements as it
+  grows), so the bytes of a region may not load as a region: before saving, `view` tells, and `Region::new(&*r)` is the copy that does, in
   the order of a copy, with only what is reachable.
 - `view` is `puns::from_head` (`const`, no memory): the slice aligned for `T`, every value and
   pointee valid, the pointees in the order of a copy, bytes that no pointer reaches allowed. A
@@ -691,8 +694,8 @@ pub const unsafe fn view_unchecked<T: Flat>(bytes: &[u8]) -> &T
   values. Such a list is full, and its first push moves it. The room of a list after the image
   was made by the region.
 - The unchecked forms are `unsafe`: `from_bytes_in` (or `view`) would accept the bytes, in this
-  build, which makes them a tree. That is what `as_bytes` returned for the same `T`, in a build
-  with the same layout, of a region that was built and not edited. Loading is then one `memcpy`,
+  build, which makes them a tree. Bytes that one of them accepted are such bytes in every build
+  with the same layout of `T`; the bytes of `as_bytes` may not be. Loading is then one `memcpy`,
   and viewing reads nothing. `from_bytes_unchecked_in` panics if the allocator does not give the
   block.
 - `Error` (exhaustive): `Invalid(puns::Error)`, what `puns` found (`Size` also for bytes shorter
@@ -714,7 +717,10 @@ loaders of 0.8.1 accepted, whose results were those of 0.7.
   bytes to `&T`. It never panics on any input.
 - It does not recurse with the depth of the data, and takes no memory from the caller: `puns`
   checks the pointees of a type that points at itself in a loop of that type, with 64 entries for
-  the pointees that wait, in its own frame (`puns::AIM_PARTS`).
+  the pointees that wait, in its own frame (`puns::AIM_PARTS`). So it stops with
+  `puns::Error::Limit` where more wait at once, valid bytes too: a sum whose left operand is a
+  sum, 65 deep, each with a right operand that holds pointers
+  (`a_check_keeps_at_most_64_pointees_waiting`).
 - Elements of which every value is valid (no pointers, no rules, every bit pattern a value: lists
   and arrays of numbers) are not walked, so checking costs pointers, text and values that can be
   invalid, not bulk numbers: a large mapped table is ready at once.
@@ -723,7 +729,8 @@ loaders of 0.8.1 accepted, whose results were those of 0.7.
   no header, no version in the bytes. A build with the same layout reads back what `as_bytes`
   gave.
 - With `serde`, a region serializes as its bytes (`serialize_bytes` of `as_bytes` if `view`
-  accepts them, or else of a copy, `Region::new(&*r)`), and deserializes through `from_bytes_in`
+  accepts them, or else of a copy, `Region::new(&*r)`, and `ser::Error::custom` if `view` refuses
+  the copy too), and deserializes through `from_bytes_in`
   (any allocator with `Default`); its `Error` becomes `de::Error::custom`. The visitor takes bytes
   borrowed or owned, or a sequence of `u8` (as JSON writes them), whose size hint it trusts up
   to 64 KiB. It needs `alloc`: a sequence is collected into a `Vec`.

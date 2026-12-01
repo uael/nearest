@@ -218,9 +218,12 @@ values whose pointees are in the order of a copy, with bytes that no pointer rea
 them, in one pass, in safe code, without recursion with the depth of the data, panics or memory
 from you: each value as its layout says (`puns`), its rules included. So the pointees of a loaded
 image form a tree, which editing it in place relies on: two pointers to one pointee, a pointee
-that overlaps a value, and a cycle are refused. Edits may move pointees out of that order: before
-saving bytes that must load back as a region, check them with `view`, or save a copy,
-`Region::new(&*r)`, which is in that order and holds only what is reachable. Every loader returns
+that overlaps a value, and a cycle are refused. The pointees that wait for their check are kept
+in its frame, which bounds them: past it, a check stops with `puns::Error::Limit`, as the docs of
+`view` say. Edits may move pointees out of that order, and so does a list built from an iterator
+that yields more than its size hint: before saving bytes that must load back as a region, check
+them with `view`, or save a copy, `Region::new(&*r)`, which is in that order and holds only what
+is reachable. Every loader returns
 `Result<_, Error>`: `Error::Invalid` says what `puns` found, and `Error::Alloc` that the
 allocator did not give a block for the bytes. For bytes you trust, or check yourself,
 `from_bytes_unchecked_in` and `view_unchecked` skip the check and are `unsafe`. An offset or a

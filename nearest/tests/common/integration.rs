@@ -1516,6 +1516,28 @@ fn a_very_deep_value_is_checked_without_recursion() {
     .unwrap();
 }
 
+/// The check keeps the pointees that wait for it in its own frame, 64 at most: a sum whose left
+/// operand is a sum, each with a right operand that holds pointers, keeps every right operand
+/// waiting while it goes down the left ones. Valid bytes of 65 such sums stop at the limit.
+#[test]
+fn a_check_keeps_at_most_64_pointees_waiting() {
+  for (n, limit) in [(64, false), (65, true)] {
+    let mut r = region(Expr::Lit(0));
+    for i in 0..n {
+      let e = r.edit();
+      let old = e.replace(Expr::Lit(0));
+      e.set(Expr::add(old, Expr::add(Expr::Lit(i), Expr::Lit(i))));
+    }
+    let copy = region(&*r);
+    let loaded = Region::<Expr>::load(copy.as_bytes().unwrap());
+    if limit {
+      assert_eq!(loaded.err(), Some(nearest::Error::Invalid(nearest::puns::Error::Limit)));
+    } else {
+      assert_eq!(*loaded.unwrap(), *r);
+    }
+  }
+}
+
 #[test]
 fn compaction() {
   let mut b = region(Block::new(0, (), None));
@@ -1565,6 +1587,10 @@ fn size_hint_may_lie() {
     ));
     assert_eq!(b.insts.len(), n as usize);
     assert!(b.insts.iter().all(|i| i.args.len() == usize::from(i.op) % 5));
+    // A list that grows moves after the pointees of its first elements, out of the order of a
+    // copy: its bytes do not load, and those of a copy do.
+    assert_eq!(nearest::view::<Block>(b.as_bytes().unwrap()).is_ok(), n <= hint);
+    assert!(nearest::view::<Block>(region(&*b).as_bytes().unwrap()).is_ok());
     let mut b = b;
     b.edit().insts().push(Inst::new(0, ()));
     assert_eq!(b.insts.len(), n as usize + 1);

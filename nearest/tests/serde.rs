@@ -7,7 +7,9 @@ use std::{
 };
 
 use nearest::{Near, Region, flat};
-use serde_test::{Token, assert_de_tokens, assert_de_tokens_error, assert_ser_tokens};
+use serde_test::{
+  Token, assert_de_tokens, assert_de_tokens_error, assert_ser_tokens, assert_ser_tokens_error,
+};
 
 #[flat]
 #[derive(Debug, PartialEq)]
@@ -44,6 +46,27 @@ fn an_edited_region_serializes_as_its_compact_copy() {
   r.edit().kids().at(0).name().set("renamed");
   assert!(nearest::view::<Tree>(r.as_bytes().unwrap()).is_err());
   assert_ser_tokens(&r, &[Token::Bytes(image(&r))]);
+}
+
+#[flat]
+#[derive(Debug, PartialEq)]
+enum Expr {
+  Lit(i64),
+  Add(Near<Expr>, Near<Expr>),
+}
+
+/// Bytes that no loader accepts are not written: the check of a copy of 65 nested sums, each with
+/// a right operand that holds pointers, stops at its limit (see `view`).
+#[test]
+fn a_region_whose_copy_does_not_load_is_an_error() {
+  let mut r = Region::new(Expr::Lit(0));
+  for i in 0..65 {
+    let e = r.edit();
+    let old = e.replace(Expr::Lit(0));
+    e.set(Expr::add(old, Expr::add(Expr::Lit(i), Expr::Lit(i))));
+  }
+  let error = nearest::Error::Invalid(nearest::puns::Error::Limit).to_string();
+  assert_ser_tokens_error(&r, &[], &error);
 }
 
 #[test]

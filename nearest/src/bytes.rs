@@ -50,10 +50,11 @@ impl core::error::Error for Error {}
 /// The value at the start of `bytes`, read in place, for example from a memory-mapped file.
 ///
 /// The check is the one of `puns` ([`puns::from_head`]): the slice aligned for `T`, every value
-/// and every pointee valid, each pointee within the bytes and aligned for it, at any depth, the
-/// pointees in the order of a copy, each after everything before it. Bytes that no pointer reaches
-/// are allowed, after the value or between pointees. So two pointers to one pointee, a pointee
-/// that overlaps a value, and a cycle are refused. It is `const`, and takes no memory.
+/// and every pointee valid, each pointee within the bytes and aligned for it, the pointees in the
+/// order of a copy, each after everything before it. Bytes that no pointer reaches are allowed,
+/// after the value or between pointees. So two pointers to one pointee, a pointee that overlaps a
+/// value, and a cycle are refused. It is `const`, and takes no memory: the pointees that wait for
+/// their check are kept in its own frame, which bounds how many wait at once (see Errors).
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -71,7 +72,10 @@ impl core::error::Error for Error {}
 /// # Errors
 /// [`Error::Invalid`] with what `puns` found if the bytes do not start with a valid `T` (an
 /// address not aligned for `T` is [`puns::Error::Alignment`]), or with [`puns::Error::Size`] if
-/// they are longer than the limit of `T`.
+/// they are longer than the limit of `T`. [`Error::Invalid`] with [`puns::Error::Limit`] for
+/// bytes whose check would keep more pointees waiting than its frame holds
+/// ([`puns::AIM_PARTS`]), valid or not: a sum whose left operand is a sum, 65 deep, each with a
+/// right operand that holds pointers, keeps 65 right operands waiting.
 pub const fn view<T: Flat>(bytes: &[u8]) -> Result<&T, Error> {
   fits::<T>();
   // A read refuses at compile time what a build refuses: the stores of a value of `T`, which this
@@ -99,18 +103,18 @@ pub const fn view<T: Flat>(bytes: &[u8]) -> Result<&T, Error> {
 ///
 /// let r = Region::new(Msg::new(1, "hi"));
 /// let bytes = r.as_bytes().unwrap(); // the region's own buffer, aligned as a region is
-/// // SAFETY: the bytes come from `as_bytes` for the same type, in this build, and are aligned as
-/// // a region is.
+/// assert!(nearest::view::<Msg>(bytes).is_ok());
+/// // SAFETY: `view` accepts the bytes, in this build.
 /// let msg: &Msg = unsafe { nearest::view_unchecked(bytes) };
 /// assert_eq!(&*msg.body, "hi");
 /// ```
 ///
 /// # Safety
 /// [`view::<T>(bytes)`](view) would return `Ok`, in this build: every offset and length is an `O`
-/// that `from_isize` makes (see [`Offset`](crate::Offset)). That is what
-/// [`Region::as_bytes`](crate::Region::as_bytes) returned for a region of `T` in a build with the
-/// same layout of `T` (this one, for example), at an address aligned as a region is, and what a
-/// check of the caller's that accepts no more than [`view`] accepted.
+/// that `from_isize` makes (see [`Offset`](crate::Offset)). Bytes that [`view`] accepted, or a
+/// check of the caller's that accepts no more than it, are such bytes in every build with the same
+/// layout of `T`, at an address aligned as a region is. The bytes of
+/// [`Region::as_bytes`](crate::Region::as_bytes) may not be: see there.
 #[must_use]
 pub const unsafe fn view_unchecked<T: Flat>(bytes: &[u8]) -> &T {
   fits::<T>();

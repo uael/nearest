@@ -266,11 +266,13 @@
 //! and reads them in place; it is `const`. [`Region::from_bytes`] copies bytes into a region and
 //! checks them there, and keeps them as they are: edits append after them. Checking accepts the
 //! images of valid values whose pointees are in the order of a copy, with bytes that no pointer
-//! reaches between them, at any depth, without recursion with the depth of the data, panics or
-//! memory from the caller: the pointees form a tree, which editing a loaded region relies on.
-//! Edits may move pointees out of that order, so before saving bytes that must load back as a
-//! region, check them, or save a copy, `Region::new(&*r)`, which is in that order and holds only
-//! what is reachable:
+//! reaches between them, without recursion with the depth of the data, panics or memory from the
+//! caller: the pointees form a tree, which editing a loaded region relies on. The pointees that
+//! wait for their check are kept in its frame, which bounds them: past it, a check stops with
+//! [`puns::Error::Limit`] ([`view`](view#errors) says when). Edits may move pointees out of that
+//! order, and so does a list built from an iterator that yields more than its size hint, so
+//! before saving bytes that must load back as a region, check them, or save a copy,
+//! `Region::new(&*r)`, which is in that order and holds only what is reachable:
 //!
 //! ```
 //! use nearest::{Near, Region, flat};
@@ -299,7 +301,8 @@
 //!
 //! With the opt-in cargo feature `serde` (which turns on `alloc`), a [`Region`] is `Serialize`
 //! and `Deserialize`, as its bytes: it is written with `serialize_bytes` ([`Region::as_bytes`]
-//! if they load back as the region, or else the bytes of a copy), and read back through
+//! if they load back as the region, or else the bytes of a copy, and an error if those do not
+//! load either), and read back through
 //! [`Region::from_bytes_in`], so the bytes are checked and an [`Error`] becomes the format's
 //! error. Formats that have no bytes, such as JSON, write a sequence of numbers, which is read
 //! back too. Any allocator with `Default` can be read into. The bytes are the same as `as_bytes` gives:
