@@ -268,8 +268,7 @@ default), or what its allocator gives. The specification is
 ## Getting started
 
 Stable Rust (1.100 or later, for `core::alloc::Allocator`), `#![no_std]`, no dependencies besides the macro and
-[`puns`](https://docs.rs/puns), here at a commit of its repository, whose aims are not released
-yet.
+[`puns`](https://docs.rs/puns).
 
 ```sh
 cargo add nearest

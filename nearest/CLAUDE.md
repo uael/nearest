@@ -19,8 +19,7 @@ for the rest.
 every stored type: `#[flat]` derives `puns::Pun`, and so does `Near`, with an eager aim of `puns` at
 its pointee (see Pointers and `puns`). So the loaders check bytes with `puns` alone, pointees
 included (`puns::from_head`), and the numbers of a fixed byte order of `puns::num` make the
-bytes of a region the same on every machine. `puns` is a git dependency, pinned to a commit: its
-aims are not released.
+bytes of a region the same on every machine.
 
 ## Public surface
 
