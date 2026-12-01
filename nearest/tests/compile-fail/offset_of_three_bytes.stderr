@@ -1,25 +1,25 @@
 error[E0080]: evaluation panicked: a rule casts the integer fields of its struct, and this field is not one (a floating-point number, a `bool`, a `char` or an enum is not): read its bytes with `le(offset, size)` or `be(offset, size)`
-    --> src/near.rs
-     |
-     | #[derive(Pun)]
-     |          --- in this derive macro expansion
+ --> src/near.rs
+  |
+  | #[derive(Pun)]
+  |          --- in this derive macro expansion
 ...
-     |   pub(crate) off: InPlace<O::NonZero>,
-     |              ^^^ evaluation of `nearest::near::_::<impl nearest::puns::Pun for nearest::Near<str, Three>>::LAYOUT::{constant#1}::{constant#0}` failed inside this call
-     |
+  |   pub(crate) off: InPlace<O::NonZero>,
+  |              ^^^ evaluation of `nearest::near::_::<impl nearest::puns::Pun for nearest::Near<str, Three>>::LAYOUT::{constant#1}::{constant#0}` failed inside this call
+  |
 note: inside `Op::load_as::<NonZeroThree>`
-    --> $RUST/core/src/panic.rs
-     |
-     = note: the failure occurred here
-     |
-    ::: /home/runner/.cargo/git/checkouts/puns-d339d9f67c1777da/2dca537/puns/src/layout.rs:5505:7
-     |
-5505 | /       panic!(
-5506 | |         "a rule casts the integer fields of its struct, and this field is not one (a \
-5507 | |          floating-point number, a `bool`, a `char` or an enum is not): read its bytes with \
-5508 | |          `le(offset, size)` or `be(offset, size)`"
-5509 | |       )
-     | |_______- in this macro invocation
+ --> $RUST/core/src/panic.rs
+  |
+  = note: the failure occurred here
+  |
+ ::: $CARGO/puns-$VERSION/src/layout.rs
+  |
+  | /       panic!(
+  | |         "a rule casts the integer fields of its struct, and this field is not one (a \
+  | |          floating-point number, a `bool`, a `char` or an enum is not): read its bytes with \
+  | |          `le(offset, size)` or `be(offset, size)`"
+  | |       )
+  | |_______- in this macro invocation
 
 note: erroneous constant encountered
  --> src/near.rs
