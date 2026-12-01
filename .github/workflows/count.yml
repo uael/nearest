@@ -9,11 +9,13 @@ env:
 
 jobs:
   build:
-    name: Count, build (${{ matrix.side }})
-    runs-on: ubuntu-latest
+    name: Count, build (${{ matrix.side }}, ${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
+        side: [v0.8.1, main, branch]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
         include:
           - side: v0.8.1
             ref: v0.8.1
@@ -40,25 +42,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: count
-          key: count-${{ matrix.side }}
+          key: count-${{ matrix.side }}-${{ matrix.runner }}
       - run: cargo build --release --manifest-path count/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:
-          name: count-${{ matrix.side }}
+          name: count-${{ matrix.side }}-${{ matrix.runner }}
           path: count/target/release/count
 
   run:
-    name: Count, run (${{ matrix.group }})
+    name: Count, run (${{ matrix.group }}, ${{ matrix.runner }})
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        group: [build, read, edit, bytes, tree]
         include:
           - group: build
             n: 3
             benches: build_list build_func build_small
-          - group: read, copy
+          - group: read
             n: 5
             benches: read_sum read_eval copy_clone copy_compact copy_compact_edited
           - group: edit
@@ -73,14 +77,16 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: count-*
-      - run: sudo apt-get install -y --no-install-recommends valgrind
+          pattern: count-*-${{ matrix.runner }}
+      - run: >-
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 install -y
+          --no-install-recommends valgrind
       - run: |
           chmod +x count-*/count
           for b in ${{ matrix.benches }}; do
             for s in v0.8.1 main branch; do
               valgrind -q --tool=callgrind --toggle-collect='*measured*' \
-                --callgrind-out-file=cg.$s.$b ./count-$s/count $b ${{ matrix.n }}
+                --callgrind-out-file=cg.$s.$b ./count-$s-${{ matrix.runner }}/count $b ${{ matrix.n }}
               ir=$(grep -E '^(summary|totals):' cg.$s.$b | head -1 | awk '{print $2}')
               echo "COUNT $b $s $((ir / ${{ matrix.n }}))"
             done
@@ -88,8 +94,9 @@ jobs:
       - if: matrix.group == 'edit'
         run: |
           for s in v0.8.1 main branch; do
-            echo "== $s, inclusive"
-            callgrind_annotate --inclusive=yes cg.$s.edit_move | head -40
-            echo "== $s, self"
-            callgrind_annotate cg.$s.edit_move | head -40
+            valgrind -q --tool=callgrind --toggle-collect='*measured*' --cache-sim=yes \
+              --branch-sim=yes --callgrind-out-file=cs.$s ./count-$s-${{ matrix.runner }}/count \
+              edit_move ${{ matrix.n }}
+            echo "CACHE $s $(grep -E '^events:' cs.$s) | $(grep -E '^(summary|totals):' cs.$s | head -1)"
+            callgrind_annotate --inclusive=yes cs.$s | grep '%' | head -24
           done
