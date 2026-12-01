@@ -44,6 +44,9 @@ jobs:
           workspaces: count
           key: count-${{ matrix.side }}-${{ matrix.runner }}
       - run: cargo build --release --manifest-path count/Cargo.toml
+      - run: >-
+          objdump -d -C --no-show-raw-insn count/target/release/count |
+          awk '/^[0-9a-f]+ <.*ListEdit<count::Inst>>::(push|remove)/,/^$/' | sed 's/^/ASM /'
       - uses: actions/upload-artifact@v4
         with:
           name: count-${{ matrix.side }}-${{ matrix.runner }}
