@@ -1,0 +1,95 @@
+name: Count
+
+on:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTUP_TOOLCHAIN: 1.100.0
+
+jobs:
+  build:
+    name: Count, build (${{ matrix.side }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - side: v0.8.1
+            ref: v0.8.1
+          - side: main
+            ref: main
+          - side: branch
+            ref: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pr
+      - uses: actions/checkout@v4
+        with:
+          path: side
+          ref: ${{ matrix.ref }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+      - run: |
+          mkdir -p count/src
+          cp pr/.github/count.rs count/src/main.rs
+          cp side/Cargo.lock count/Cargo.lock
+          printf '[package]\nname = "count"\nedition = "2024"\n[dependencies]\nnearest = { path = "../side/nearest" }\n[workspace]\n' > count/Cargo.toml
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: count
+          key: count-${{ matrix.side }}
+      - run: cargo build --release --manifest-path count/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: count-${{ matrix.side }}
+          path: count/target/release/count
+
+  run:
+    name: Count, run (${{ matrix.group }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: build
+            n: 3
+            benches: build_list build_func build_small
+          - group: read, copy
+            n: 5
+            benches: read_sum read_eval copy_clone copy_compact copy_compact_edited
+          - group: edit
+            n: 10
+            benches: edit_bump edit_reverse edit_retain edit_move edit_push edit_wrap
+          - group: bytes
+            n: 5
+            benches: bytes_from bytes_view_func bytes_view_table
+          - group: tree
+            n: 3
+            benches: bytes_view_tree
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: count-*
+      - run: sudo apt-get install -y --no-install-recommends valgrind
+      - run: |
+          chmod +x count-*/count
+          for b in ${{ matrix.benches }}; do
+            for s in v0.8.1 main branch; do
+              valgrind -q --tool=callgrind --toggle-collect='*measured*' \
+                --callgrind-out-file=cg.$s.$b ./count-$s/count $b ${{ matrix.n }}
+              ir=$(grep -E '^(summary|totals):' cg.$s.$b | head -1 | awk '{print $2}')
+              echo "COUNT $b $s $((ir / ${{ matrix.n }}))"
+            done
+          done
+      - if: matrix.group == 'edit'
+        run: |
+          for s in v0.8.1 main branch; do
+            echo "== $s, inclusive"
+            callgrind_annotate --inclusive=yes cg.$s.edit_move | head -40
+            echo "== $s, self"
+            callgrind_annotate cg.$s.edit_move | head -40
+          done
