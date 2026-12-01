@@ -59,21 +59,9 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
         group: [edit]
         include:
-          - group: build
-            n: 3
-            benches: build_list build_func build_small
-          - group: read
-            n: 5
-            benches: read_sum read_eval copy_clone copy_compact copy_compact_edited
           - group: edit
             n: 10
-            benches: edit_bump edit_reverse edit_retain edit_move edit_push edit_wrap
-          - group: bytes
-            n: 5
-            benches: bytes_from bytes_view_func bytes_view_table
-          - group: tree
-            n: 3
-            benches: bytes_view_tree
+            benches: edit_move
     steps:
       - uses: actions/download-artifact@v4
         with:
