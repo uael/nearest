@@ -23,8 +23,9 @@ fn probe() {
   let mut out = String::new();
   for m in [2, 3, 4, 64] {
     let right = comb(m, &Region::new(Expr::Lit(1)));
-    let first = (60..=1000).find(|&n| {
-      let r = comb(n, &right);
+    let mut r = comb(59, &right);
+    let first = (60..=1000).find(|_| {
+      r = Region::new(Expr::add(&*r, &*right));
       Region::<Expr>::from_bytes(r.as_bytes().unwrap()).is_err()
     });
     out += &format!("m={m} first={first:?}\n");
