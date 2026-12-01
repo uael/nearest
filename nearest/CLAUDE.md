@@ -719,8 +719,10 @@ loaders of 0.8.1 accepted, whose results were those of 0.7.
   checks the pointees of a type that points at itself in a loop of that type, with 64 entries for
   the pointees that wait, in its own frame; those that find no entry are checked in place, within
   `puns::AIM_PARTS` parts. Past them it stops with `puns::Error::Limit`, valid bytes too: a sum
-  whose left operand is a sum, 70 deep, each with a right operand that is a sum 3 deep
-  (`a_check_stops_where_too_many_pointees_wait`; with right operands 2 deep, 1,000 load).
+  whose left operand is a sum, each with a right operand that is a sum 3 deep, stops at a depth
+  that the parts of the type set: 70 for `enum { Lit(i64), Add(Near, Near) }` (`tests/serde.rs`),
+  where 69 load, and less with a `Neg` variant too (`a_check_stops_where_too_many_pointees_wait`).
+  With right operands that are sums of two numbers, 65 and 1,000 load.
 - Elements of which every value is valid (no pointers, no rules, every bit pattern a value: lists
   and arrays of numbers) are not walked, so checking costs pointers, text and values that can be
   invalid, not bulk numbers: a large mapped table is ready at once.

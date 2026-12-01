@@ -74,8 +74,10 @@ impl core::error::Error for Error {}
 /// address not aligned for `T` is [`puns::Error::Alignment`]), or with [`puns::Error::Size`] if
 /// they are longer than the limit of `T`. [`Error::Invalid`] with [`puns::Error::Limit`] for
 /// bytes whose check would keep more pointees waiting than the 64 entries of its frame, and then
-/// nest past [`puns::AIM_PARTS`] parts the ones that find no entry, valid or not: a sum whose left
-/// operand is a sum, 70 deep, each with a right operand that is a sum 3 deep, stops so.
+/// nest past [`puns::AIM_PARTS`] parts the ones that find no entry, valid or not. The parts are
+/// those of the layouts, so the depth depends on the type: for
+/// `enum Expr { Lit(i64), Add(Near<Expr>, Near<Expr>) }`, a sum whose left operand is a sum, 70
+/// deep, each with a right operand that is a sum 3 deep, stops so.
 pub const fn view<T: Flat>(bytes: &[u8]) -> Result<&T, Error> {
   fits::<T>();
   // A read refuses at compile time what a build refuses: the stores of a value of `T`, which this

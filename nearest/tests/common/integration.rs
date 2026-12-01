@@ -1516,22 +1516,28 @@ fn a_very_deep_value_is_checked_without_recursion() {
     .unwrap();
 }
 
-/// The check keeps the pointees that wait for it in its own frame, and stops at its limit past
-/// it: a sum whose left operand is a sum keeps every right operand waiting while it goes down the
-/// left ones. With right operands that are sums 3 deep, 69 such sums load, and 70 stop.
+/// The check keeps 64 pointees waiting in its own frame, checks the others in place within the
+/// parts of `puns::AIM_PARTS`, and stops at its limit past them: a sum whose left operand is a sum
+/// keeps every right operand waiting while it goes down the left ones. Right operands that are
+/// sums of two numbers take few parts, so 64 and 65 such sums load; 70 sums whose right operands
+/// are sums 3 deep stop.
 #[test]
 fn a_check_stops_where_too_many_pointees_wait() {
-  for (n, limit) in [(69, false), (70, true)] {
+  for (n, deep) in [(64, false), (65, false), (70, true)] {
     let mut r = region(Expr::Lit(0));
     for i in 0..n {
       let e = r.edit();
       let old = e.replace(Expr::Lit(0));
       let lit = || Expr::Lit(i);
-      e.set(Expr::add(old, Expr::add(Expr::add(Expr::add(lit(), lit()), lit()), lit())));
+      if deep {
+        e.set(Expr::add(old, Expr::add(Expr::add(Expr::add(lit(), lit()), lit()), lit())));
+      } else {
+        e.set(Expr::add(old, Expr::add(lit(), lit())));
+      }
     }
     let copy = region(&*r);
     let loaded = Region::<Expr>::load(copy.as_bytes().unwrap());
-    if limit {
+    if deep {
       assert_eq!(loaded.err(), Some(nearest::Error::Invalid(nearest::puns::Error::Limit)));
     } else {
       assert_eq!(*loaded.unwrap(), *r);
