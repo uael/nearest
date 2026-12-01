@@ -447,7 +447,7 @@ dependencies = [
 [[package]]
 name = "puns"
 version = "0.2.4"
-source = "git+https://github.com/uael/puns?rev=f61a89a9a147085eb14f1563b6140f33f632956d#f61a89a9a147085eb14f1563b6140f33f632956d"
+source = "git+https://github.com/uael/puns?rev=2dca537bcd9ad49d81492e6756ceb25d4f4c04eb#2dca537bcd9ad49d81492e6756ceb25d4f4c04eb"
 dependencies = [
  "puns-derive",
 ]
@@ -455,7 +455,7 @@ dependencies = [
 [[package]]
 name = "puns-derive"
 version = "0.2.4"
-source = "git+https://github.com/uael/puns?rev=f61a89a9a147085eb14f1563b6140f33f632956d#f61a89a9a147085eb14f1563b6140f33f632956d"
+source = "git+https://github.com/uael/puns?rev=2dca537bcd9ad49d81492e6756ceb25d4f4c04eb#2dca537bcd9ad49d81492e6756ceb25d4f4c04eb"
 dependencies = [
  "proc-macro2",
  "quote",
