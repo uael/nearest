@@ -983,8 +983,8 @@ macro_rules! tuples {
 tuples!(A a B b C c D d E e F f G g H h I i J j K k L l);
 
 /// A list block `[cap][len][elements]` in a buffer, its lengths `O`s: `head` is the position
-/// of `len`, and `len` and `cap` are the values in use (the builder writes them to the header in
-/// `finish`).
+/// of `len`, and `len` and `cap` are the values in use. `new` writes the capacity of a block, and
+/// the builder writes the length in `finish`.
 pub struct List<O> {
   pub head: usize,
   pub len: usize,
@@ -1107,7 +1107,8 @@ impl<O: Offset> List<O> {
     }
   }
 
-  /// Writes the header of a built list, `[cap][len]`, and links `at` to it.
+  /// Writes the length of a built list, and links `at` to it. Its capacity is in the header
+  /// already: every block comes from `new`, which writes it.
   ///
   /// # Safety
   /// `self` is a block of `T`s in the sink's buffer whose first `len` elements are valid, and
@@ -1115,7 +1116,6 @@ impl<O: Offset> List<O> {
   pub unsafe fn finish(&self, sink: &mut Sink, at: usize) {
     // SAFETY: per the caller.
     unsafe {
-      sink.write_len::<O>(self.head - size_of::<O>(), self.cap);
       sink.write_len::<O>(self.head, self.len);
       sink.link::<O>(at, self.head);
     }
