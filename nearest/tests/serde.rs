@@ -55,15 +55,16 @@ enum Expr {
   Add(Near<Expr>, Near<Expr>),
 }
 
-/// Bytes that no loader accepts are not written: the check of a copy of 65 nested sums, each with
-/// a right operand that holds pointers, stops at its limit (see `view`).
+/// Bytes that no loader accepts are not written: the check of a copy of 70 nested sums, each with
+/// a right operand that is a sum 3 deep, stops at its limit (see `view`).
 #[test]
 fn a_region_whose_copy_does_not_load_is_an_error() {
   let mut r = Region::new(Expr::Lit(0));
-  for i in 0..65 {
+  for i in 0..70 {
     let e = r.edit();
     let old = e.replace(Expr::Lit(0));
-    e.set(Expr::add(old, Expr::add(Expr::Lit(i), Expr::Lit(i))));
+    let lit = || Expr::Lit(i);
+    e.set(Expr::add(old, Expr::add(Expr::add(Expr::add(lit(), lit()), lit()), lit())));
   }
   let error = nearest::Error::Invalid(nearest::puns::Error::Limit).to_string();
   assert_ser_tokens_error(&r, &[], &error);

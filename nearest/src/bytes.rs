@@ -54,7 +54,7 @@ impl core::error::Error for Error {}
 /// order of a copy, each after everything before it. Bytes that no pointer reaches are allowed,
 /// after the value or between pointees. So two pointers to one pointee, a pointee that overlaps a
 /// value, and a cycle are refused. It is `const`, and takes no memory: the pointees that wait for
-/// their check are kept in its own frame, which bounds how many wait at once (see Errors).
+/// their check are kept in its own frame, which bounds them (see Errors).
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -73,9 +73,9 @@ impl core::error::Error for Error {}
 /// [`Error::Invalid`] with what `puns` found if the bytes do not start with a valid `T` (an
 /// address not aligned for `T` is [`puns::Error::Alignment`]), or with [`puns::Error::Size`] if
 /// they are longer than the limit of `T`. [`Error::Invalid`] with [`puns::Error::Limit`] for
-/// bytes whose check would keep more pointees waiting than its frame holds
-/// ([`puns::AIM_PARTS`]), valid or not: a sum whose left operand is a sum, 65 deep, each with a
-/// right operand that holds pointers, keeps 65 right operands waiting.
+/// bytes whose check would keep more pointees waiting than the 64 entries of its frame, and then
+/// nest past [`puns::AIM_PARTS`] parts the ones that find no entry, valid or not: a sum whose left
+/// operand is a sum, 70 deep, each with a right operand that is a sum 3 deep, stops so.
 pub const fn view<T: Flat>(bytes: &[u8]) -> Result<&T, Error> {
   fits::<T>();
   // A read refuses at compile time what a build refuses: the stores of a value of `T`, which this

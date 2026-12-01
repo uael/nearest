@@ -1516,17 +1516,18 @@ fn a_very_deep_value_is_checked_without_recursion() {
     .unwrap();
 }
 
-/// The check keeps the pointees that wait for it in its own frame, 64 at most: a sum whose left
-/// operand is a sum, each with a right operand that holds pointers, keeps every right operand
-/// waiting while it goes down the left ones. Valid bytes of 65 such sums stop at the limit.
+/// The check keeps the pointees that wait for it in its own frame, and stops at its limit past
+/// it: a sum whose left operand is a sum keeps every right operand waiting while it goes down the
+/// left ones. With right operands that are sums 3 deep, 69 such sums load, and 70 stop.
 #[test]
-fn a_check_keeps_at_most_64_pointees_waiting() {
-  for (n, limit) in [(64, false), (65, true)] {
+fn a_check_stops_where_too_many_pointees_wait() {
+  for (n, limit) in [(69, false), (70, true)] {
     let mut r = region(Expr::Lit(0));
     for i in 0..n {
       let e = r.edit();
       let old = e.replace(Expr::Lit(0));
-      e.set(Expr::add(old, Expr::add(Expr::Lit(i), Expr::Lit(i))));
+      let lit = || Expr::Lit(i);
+      e.set(Expr::add(old, Expr::add(Expr::add(Expr::add(lit(), lit()), lit()), lit())));
     }
     let copy = region(&*r);
     let loaded = Region::<Expr>::load(copy.as_bytes().unwrap());
