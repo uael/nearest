@@ -383,11 +383,11 @@ impl<T: Eq, A: Allocator> Eq for Region<T, A> {}
 impl<T, A: Allocator + Unpin> Unpin for Region<T, A> {}
 
 /// With the `serde` feature: a region is its bytes, written with `serialize_bytes`: those of
-/// [`as_bytes`](Region::as_bytes) if they load back as the region, or else those of a copy. If
-/// the copy does not load either, where the check of [`view`](crate::view#errors) stops at its
-/// limit, it is a custom error of the serializer. Like any image, they hold
-/// the layout of the target, and distances and lengths in the byte order of their [`Offset`]
-/// (native-endian for `i16`, `i32`, `i64`).
+/// [`as_bytes`](Region::as_bytes) if they load back as the region, or else those of a copy. If the
+/// copy does not load either, where the check of [`view`](crate::view#errors) stops at its limit,
+/// it is a custom error of the serializer. Like any image, they hold the layout of the target, and
+/// distances and lengths in the byte order of their [`Offset`] (native-endian for `i16`, `i32`,
+/// `i64`).
 ///
 /// ```
 /// use nearest::{Near, Region, flat};

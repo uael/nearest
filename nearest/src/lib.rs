@@ -299,16 +299,15 @@
 //!
 //! # The `serde` feature
 //!
-//! With the opt-in cargo feature `serde` (which turns on `alloc`), a [`Region`] is `Serialize`
-//! and `Deserialize`, as its bytes: it is written with `serialize_bytes` ([`Region::as_bytes`]
-//! if they load back as the region, or else the bytes of a copy, and an error if those do not
-//! load either), and read back through
-//! [`Region::from_bytes_in`], so the bytes are checked and an [`Error`] becomes the format's
-//! error. Formats that have no bytes, such as JSON, write a sequence of numbers, which is read
-//! back too. Any allocator with `Default` can be read into. The bytes are the same as `as_bytes` gives:
-//! with the layout of the target, and native-endian unless the types and the [`Offset`]s fix
-//! a byte order, so they suit caches and messages between builds of the same program, and a
-//! format shared across architectures only with types of a fixed byte order.
+//! With the opt-in cargo feature `serde` (which turns on `alloc`), a [`Region`] is `Serialize` and
+//! `Deserialize`, as its bytes: it is written with `serialize_bytes` ([`Region::as_bytes`] if they
+//! load back as the region, or else the bytes of a copy, and an error if those do not load either),
+//! and read back through [`Region::from_bytes_in`], so the bytes are checked and an [`Error`]
+//! becomes the format's error. Formats that have no bytes, such as JSON, write a sequence of
+//! numbers, which is read back too. Any allocator with `Default` can be read into. The bytes are
+//! the same as `as_bytes` gives: with the layout of the target, and native-endian unless the types
+//! and the [`Offset`]s fix a byte order, so they suit caches and messages between builds of the
+//! same program, and a format shared across architectures only with types of a fixed byte order.
 //!
 //! ```toml
 //! nearest = { version = "0.6", features = ["serde"] }

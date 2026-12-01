@@ -675,12 +675,12 @@ pub const unsafe fn view_unchecked<T: Flat>(bytes: &[u8]) -> &T
   writes the padding of `T` as uninitialized bytes, so handing out a `&mut` that reaches a type
   that is not `PLAIN` clears it (`Raw::handed`): `DerefMut` of `PlainEdit`, `Plain`, a generated
   handle and `ListEdit`, and the pinned view (`Raw::pin`, which `iter_pin_mut` of a `ListEdit`
-  calls). The region's own writers write initialized bytes only and keep the bytes of padding.
-  Edits may leave pointees out of the order of a copy (a value set after the pointees of later
-  fields, a list that moved after its later siblings), and so may a list built from an iterator
-  that yields more than its size hint (it moves after the pointees of its first elements as it
-  grows), so the bytes of a region may not load as a region: before saving, `view` tells, and `Region::new(&*r)` is the copy that does, in
-  the order of a copy, with only what is reachable.
+  calls). The region's own writers write initialized bytes only and keep the bytes of padding. Edits
+  may leave pointees out of the order of a copy (a value set after the pointees of later fields, a
+  list that moved after its later siblings), and so may a list built from an iterator that yields
+  more than its size hint (it moves after the pointees of its first elements as it grows), so the
+  bytes of a region may not load as a region: before saving, `view` tells, and `Region::new(&*r)` is
+  the copy that does, in the order of a copy, with only what is reachable.
 - `view` is `puns::from_head` (`const`, no memory): the slice aligned for `T`, every value and
   pointee valid, the pointees in the order of a copy, bytes that no pointer reaches allowed. A
   `&T` needs nothing else, since `Near` resolves relative to itself. It is a function, not a
