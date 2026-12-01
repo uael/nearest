@@ -1589,7 +1589,7 @@ fn size_hint_may_lie() {
     assert!(b.insts.iter().all(|i| i.args.len() == usize::from(i.op) % 5));
     // A list that grows moves after the pointees of its first elements, out of the order of a
     // copy: its bytes do not load, and those of a copy do.
-    assert_eq!(nearest::view::<Block>(b.as_bytes().unwrap()).is_ok(), n <= hint);
+    assert_eq!(nearest::view::<Block>(b.as_bytes().unwrap()).is_ok(), n as usize <= hint);
     assert!(nearest::view::<Block>(region(&*b).as_bytes().unwrap()).is_ok());
     let mut b = b;
     b.edit().insts().push(Inst::new(0, ()));

@@ -21,13 +21,13 @@ fn comb(n: usize, right: &Region<Expr>) -> Region<Expr> {
 #[test]
 fn probe() {
   let mut out = String::new();
-  for m in [0, 1, 2, 3, 4, 8, 16, 32, 64, 65] {
+  for m in [2, 3, 4, 64] {
     let right = comb(m, &Region::new(Expr::Lit(1)));
-    for n in [1, 2, 8, 32, 63, 64, 65, 66, 128, 1000] {
+    let first = (60..=1000).find(|&n| {
       let r = comb(n, &right);
-      let res = Region::<Expr>::from_bytes(r.as_bytes().unwrap()).err();
-      out += &format!("m={m} n={n} {res:?}\n");
-    }
+      Region::<Expr>::from_bytes(r.as_bytes().unwrap()).is_err()
+    });
+    out += &format!("m={m} first={first:?}\n");
   }
   panic!("PROBE\n{out}");
 }
