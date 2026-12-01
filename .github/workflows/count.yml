@@ -21,6 +21,8 @@ jobs:
             ref: main
           - side: branch
             ref: ''
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,33 +42,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: count
-          key: count-${{ matrix.side }}-ubuntu-24.04
+          key: count-lines-${{ matrix.side }}
       - run: cargo build --release --manifest-path count/Cargo.toml
-      - uses: actions/upload-artifact@v4
-        with:
-          name: count-${{ matrix.side }}
-          path: count/target/release/count
-
-  run:
-    name: Count, run
-    needs: build
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: count-*
       - run: >-
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 install -y
           --no-install-recommends valgrind
       - run: |
-          chmod +x count-*/count
           for b in copy_compact edit_reverse; do
-            for s in v0.8.1 main branch; do
-              valgrind -q --tool=callgrind --toggle-collect='*measured*' \
-                --callgrind-out-file=cg.$s.$b ./count-$s/count $b 10
-              ir=$(grep -E '^(summary|totals):' cg.$s.$b | head -1 | awk '{print $2}')
-              echo "COUNT $b $s $((ir / 10))"
-              callgrind_annotate --threshold=100 cg.$s.$b | grep -E '^ *[0-9,]+ ' | sed "s/^/SELF $b $s /"
-              callgrind_annotate --inclusive=yes --threshold=100 cg.$s.$b | grep -E '^ *[0-9,]+ ' | sed "s/^/INCL $b $s /"
-            done
+            valgrind -q --tool=callgrind --toggle-collect='*measured*' --dump-instr=yes \
+              --callgrind-out-file=cg.$b count/target/release/count $b 10
+            echo "COUNT $b $(grep -E '^(summary|totals):' cg.$b | head -1)"
+            callgrind_annotate --auto=yes --show-percs=no --context=0 --threshold=100 cg.$b |
+              grep -E '^-- Auto-annotated source|^ *[0-9,]{5,} ' | sed "s/^/LINE $b /"
           done
