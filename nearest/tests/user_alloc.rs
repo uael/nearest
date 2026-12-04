@@ -161,3 +161,40 @@ fn storage_of_any_content() {
   let r = nearest::Region::new_in(&*heap, &mut bytes[1..]);
   assert_eq!(r.as_bytes(), heap.as_bytes());
 }
+
+/// `Storage::grow` is safe: on a `Buf`, a length that it holds already changes nothing, and one
+/// that no layout has is refused, before the allocator is asked; an array holds what it holds.
+/// Under Miri, a smaller layout given to `Allocator::grow` would copy past the new block.
+#[test]
+fn a_storage_grows_only_to_more_bytes() {
+  use nearest::{Buf, Storage};
+  // SAFETY: a live `Buf`.
+  let bytes = |b: &mut Buf<Moving>| unsafe { Buf::bytes(b) };
+  let mut b = Buf::new(Moving);
+  assert!(b.grow(64));
+  let block = bytes(&mut b);
+  assert_eq!(block.len(), 64);
+  assert!(b.grow(8) && b.grow(64));
+  assert!(!b.grow(usize::MAX) && !b.grow(isize::MAX.cast_unsigned()));
+  assert_eq!(bytes(&mut b), block);
+  assert!(b.grow(128));
+  assert_eq!(bytes(&mut b).len(), 128);
+  let mut words = [MaybeUninit::<Word>::uninit(); 2];
+  assert!(words.grow(8) && words.grow(16) && !words.grow(17));
+}
+
+/// A clone has bytes of its own, in every storage: an edit of the region does not reach it.
+#[test]
+fn a_clone_has_bytes_of_its_own() {
+  fn own<S: nearest::Storage + Clone>(mut r: nearest::Region<Block, S>) {
+    let copy = r.clone();
+    assert_ne!(root(&*copy), root(&*r));
+    r.edit().insts().at(0).args().push(11);
+    assert_eq!((args(&r), args(&copy)), (vec![vec![10, 11]], vec![vec![10]]));
+  }
+  own(region(Block::new(0, [Inst::new(1, [10])], None)));
+  own(nearest::Region::new_in(
+    Block::new(0, [Inst::new(1, [10])], None),
+    [MaybeUninit::<Word>::uninit(); 32],
+  ));
+}

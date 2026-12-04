@@ -236,7 +236,7 @@ impl<T: Flat, S: Storage> Region<T, S> {
     let r = Self { bump: bump.ok_or(Error::Alloc)?, _t: PhantomData };
     // SAFETY: the bytes in use are the copy, initialized.
     let image = unsafe { slice::from_raw_parts(r.bump.base(), r.bump.len()) };
-    crate::view::<T>(image)?;
+    crate::bytes::view_in::<T, S>(image)?;
     Ok(r)
   }
 
@@ -366,14 +366,14 @@ impl<T, S: Storage + Unpin> Unpin for Region<T, S> {}
 impl<T: Flat, S: Storage> ::serde::Serialize for Region<T, S> {
   fn serialize<Z: ::serde::Serializer>(&self, serializer: Z) -> Result<Z::Ok, Z::Error> {
     if let Some(bytes) = self.as_bytes()
-      && crate::view::<T>(bytes).is_ok()
+      && crate::bytes::view_in::<T, S>(bytes).is_ok()
     {
       return serializer.serialize_bytes(bytes);
     }
     // A copy has its bytes, in the order of a copy.
     let copy = Region::<T>::new(&**self);
     let bytes = copy.as_bytes().unwrap_or_default();
-    if let Err(error) = crate::view::<T>(bytes) {
+    if let Err(error) = crate::bytes::view_in::<T, Buf<Global>>(bytes) {
       return Err(::serde::ser::Error::custom(error));
     }
     serializer.serialize_bytes(bytes)

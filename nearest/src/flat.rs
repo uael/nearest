@@ -70,9 +70,12 @@ pub const fn fits_behind<T: Flat, O: Offset>() {
 /// The bytes of a region and what the region knows of them, without the type of its root: what
 /// handles, builders and moved values reach.
 ///
-/// Invariants, also while unwinding: `len <= max`, and `len` is at most the bytes of the storage,
-/// so every distance fits every pointer of the region; the bytes of the storage past `len` are
-/// zero, up to `max`.
+/// The region zeroes the bytes of its storage itself, as it uses them, so a storage may hold
+/// anything: `cap` is the zeroed end, which `alloc` hands out without a call.
+///
+/// Invariants, also while unwinding: `len <= cap <= max`, and `cap` is at most the bytes of the
+/// storage, so every distance fits every pointer of the region; the bytes in `[len, cap)` are
+/// zero, and those past `cap` anything.
 pub struct Bump<S> {
   /// The address of this `Bump`, written by `Bump::bind` where the region is, before every
   /// edit. Every access of an edit goes through it, so that all of them have the provenance of the
@@ -80,6 +83,8 @@ pub struct Bump<S> {
   pub(crate) me: *mut Bump<S>,
   /// Bytes in use.
   len: usize,
+  /// Bytes in use or zero.
+  cap: usize,
   /// The limit of the region (see [`limit`]).
   max: usize,
   /// The end of the image that the region was loaded from, 0 if it was built: the capacity of
@@ -101,11 +106,9 @@ unsafe impl<S: Sync> Sync for Bump<S> {}
 
 impl<S: Storage> Bump<S> {
   /// No bytes in use in `storage`, for a region of at most `max` bytes, a multiple of [`ALIGN`]
-  /// that every distance fits. The bytes of the storage are zeroed.
-  pub(crate) fn new(storage: S, max: usize) -> Self {
-    let mut bump = Self { me: ptr::null_mut(), len: 0, max, loaded: 0, init: true, storage };
-    bump.zero(0);
-    bump
+  /// that every distance fits.
+  pub(crate) const fn new(storage: S, max: usize) -> Self {
+    Self { me: ptr::null_mut(), len: 0, cap: 0, max, loaded: 0, init: true, storage }
   }
 
   /// A region of at most `max` bytes in `storage` holding a copy of the `len` bytes at `src`, its
@@ -115,12 +118,12 @@ impl<S: Storage> Bump<S> {
   /// `src` is valid for reading `len` bytes, outside `storage`, and `len <= max`.
   pub(crate) unsafe fn copy_of(storage: S, max: usize, src: *const u8, len: usize) -> Option<Self> {
     let mut bump = Self::new(storage, max);
-    if !bump.room(len, len) {
+    if !bump.have(len, len) {
       return None;
     }
     // SAFETY: the storage holds at least `len` bytes, and `src` is not in it.
     unsafe { ptr::copy_nonoverlapping(src, Self::ptr(&raw mut bump), len) };
-    (bump.len, bump.loaded) = (len, len);
+    (bump.len, bump.cap, bump.loaded) = (len, len, len);
     Some(bump)
   }
 
@@ -150,65 +153,57 @@ impl<S: Storage> Bump<S> {
     unsafe { S::bytes(ptr::from_ref(&self.storage).cast_mut()).cast().as_ptr() }
   }
 
-  /// The bytes that the region may use: those of the storage, up to the limit.
-  fn room_now(&self) -> usize {
-    // SAFETY: as for `base`.
-    unsafe { S::bytes(ptr::from_ref(&self.storage).cast_mut()).len() }.min(self.max)
-  }
-
-  /// Zeroes the bytes of the storage from `from`, up to the limit.
-  fn zero(&mut self, from: usize) {
-    let to = self.room_now();
-    if from < to {
-      // SAFETY: `from < to`, within the bytes of the storage, reached through `self`.
-      unsafe { Self::ptr(&raw mut *self).add(from).write_bytes(0, to - from) };
-    }
-  }
-
   /// `size` zeroed bytes (bytes past `len` are never written) whose byte `inset` is aligned to
-  /// `align`; returns their position. Within the bytes of the storage it calls nothing; past
-  /// them, the storage doubles, to at least 64 bytes.
+  /// `align`; returns their position.
   #[inline]
   pub(crate) fn alloc(&mut self, size: usize, align: usize, inset: usize) -> usize {
     let at = align_up(self.len + inset, align) - inset;
     let end = at.saturating_add(size);
-    let room = self.room_now();
-    if end > room {
-      self.grow(end, end.max(room.saturating_mul(2)).max(64));
+    if end > self.cap {
+      self.extend(end);
     }
     self.len = end;
     at
   }
 
-  /// Makes `end` bytes available, asking the storage for `want`, at most the limit, or for
-  /// `end` if it does not give `want`: a storage of a fixed size may hold what is needed, not
-  /// what a growth would like.
+  /// Makes `end` bytes available: zeroes the bytes past `cap`, twice as many as are in use and at
+  /// least 64, asking the storage for more first if it holds fewer than `end`. Anything past the
+  /// limit, or past what the storage gives, panics here, before anything changes.
+  #[cold]
+  fn extend(&mut self, end: usize) {
+    let want = end.max(self.cap.saturating_mul(2)).max(64);
+    self.grow(end, want);
+    // SAFETY: as for `base`.
+    let room = unsafe { S::bytes(ptr::from_ref(&self.storage).cast_mut()).len() };
+    let to = want.min(self.max).min(room);
+    // SAFETY: `cap <= to`, within the bytes of the storage, reached through `self`.
+    unsafe { Self::ptr(&raw mut *self).add(self.cap).write_bytes(0, to - self.cap) };
+    self.cap = to;
+  }
+
+  /// Makes the storage hold at least `end` bytes, asking it for `want`, at most the limit, or for
+  /// `end` if it does not give `want`: a storage of a fixed size may hold what is needed, not what
+  /// a growth would like.
   ///
   /// # Panics
   /// If `end` is past the limit, or the storage does not give the bytes; nothing changes then.
-  #[cold]
   pub(crate) fn grow(&mut self, end: usize, want: usize) {
     assert!(end <= self.max, "region exceeds what its pointers reach");
-    assert!(self.room(end, want), "region exceeds what its storage gives");
+    assert!(self.have(end, want), "region exceeds what its storage gives");
   }
 
-  /// [`grow`](Self::grow) without the panics: whether the storage gave the bytes.
-  fn room(&mut self, end: usize, want: usize) -> bool {
-    let room = self.room_now();
+  /// [`grow`](Self::grow) without the panics: whether the storage holds the bytes.
+  fn have(&mut self, end: usize, want: usize) -> bool {
     // Not `clamp`: a limit below 64 (an `Offset` of the user's) is not a reason to panic.
     let want = want.min(self.max);
-    let given = end <= room || self.storage.grow(want) || (end < want && self.storage.grow(end));
-    if given {
-      self.zero(room);
-    }
-    given
+    self.storage.grow(want) || (end < want && self.storage.grow(end))
   }
 }
 
 impl<S: Storage + Clone> Clone for Bump<S> {
   fn clone(&self) -> Self {
-    let Self { len, max, loaded, init, .. } = *self;
-    Self { me: ptr::null_mut(), len, max, loaded, init, storage: self.storage.clone() }
+    let Self { len, cap, max, loaded, init, .. } = *self;
+    Self { me: ptr::null_mut(), len, cap, max, loaded, init, storage: self.storage.clone() }
   }
 }
 

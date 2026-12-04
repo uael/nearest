@@ -1,7 +1,7 @@
 use core::{fmt, mem::MaybeUninit};
 
 use crate::{
-  Flat,
+  Flat, Storage,
   flat::{Sink, fits, limit},
 };
 
@@ -79,13 +79,19 @@ impl core::error::Error for Error {}
 /// `enum Expr { Lit(i64), Add(Near<Expr>, Near<Expr>) }`, a sum whose left operand is a sum, 70
 /// deep, each with a right operand that is a sum 3 deep, stops so.
 pub const fn view<T: Flat>(bytes: &[u8]) -> Result<&T, Error> {
+  view_in::<T, [MaybeUninit<Word>; 0]>(bytes)
+}
+
+/// [`view`], which instantiates the stores of `T` in the storage `S`: a region in `S` instantiates
+/// them anyway, so a loader of such a region adds none.
+pub(crate) const fn view_in<T: Flat, S: Storage>(bytes: &[u8]) -> Result<&T, Error> {
   fits::<T>();
   // A read refuses at compile time what a build refuses: the stores of a value of `T`, which this
   // instantiates, assert at every depth where a pointer may lead (`fits_behind`). A constant
   // cannot hold that assertion: the types that a recursive type reaches lead back to it, a cycle
   // of constants, which Rust refuses (E0391), where functions instantiate each other. Any storage
   // will do.
-  let _: unsafe fn(&T, &mut Sink<[MaybeUninit<Word>; 0]>, usize) = T::store;
+  let _: unsafe fn(&T, &mut Sink<S>, usize) = T::store;
   if bytes.len() > limit::<T>() {
     return Err(Error::Invalid(puns::Error::Size));
   }

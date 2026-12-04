@@ -14,8 +14,8 @@ use crate::flat::ALIGN;
 /// a heap. A region holds a value whose pointers are relative to their own address, so its bytes
 /// may move with the storage between two uses of the region.
 ///
-/// A region zeroes every byte that its storage gives it, when it takes the storage and when the
-/// storage grows, so the bytes may hold anything, initialized or not.
+/// A region zeroes the bytes of its storage as it uses them, so they may hold anything,
+/// initialized or not.
 ///
 /// ```
 /// use core::mem::MaybeUninit;
@@ -43,12 +43,14 @@ use crate::flat::ALIGN;
 /// # Safety
 ///
 /// [`bytes`](Self::bytes) returns the bytes of the storage at `this`: at most `isize::MAX` of
-/// them, byte 0 aligned to 8, valid for reads, and for writes where `this` is. They keep their
-/// address and their content until the storage grows, moves or is dropped, and nothing but a
-/// pointer from `bytes` reaches them meanwhile.
+/// them, byte 0 aligned to 8, valid for reads, and for writes where `this` is. They are this
+/// storage value's alone: no other value, a clone or a copy of it included, reaches them while it
+/// holds them. They keep their address and their content until the storage grows, moves or is
+/// dropped, and nothing but a pointer from `bytes` reaches them meanwhile.
 ///
-/// [`grow`](Self::grow) returns `false` and changes nothing, or `true` with at least `len` bytes,
-/// those there were keeping their content.
+/// [`grow`](Self::grow) returns whether the storage holds at least `len` bytes once it returns. It
+/// changes nothing if the storage holds them already, or if it returns `false`; otherwise it may
+/// add bytes, which may move them, and keeps the content of those there were.
 pub unsafe trait Storage {
   /// The bytes of the storage at `this`.
   ///
@@ -56,8 +58,12 @@ pub unsafe trait Storage {
   /// `this` points to a live storage.
   unsafe fn bytes(this: *mut Self) -> NonNull<[u8]>;
 
-  /// Makes at least `len` bytes, more than there are: whether it could.
-  fn grow(&mut self, len: usize) -> bool;
+  /// Makes at least `len` bytes: whether the storage holds them. By default, a storage does not
+  /// grow.
+  fn grow(&mut self, len: usize) -> bool {
+    // SAFETY: `self` is a live storage.
+    unsafe { Self::bytes(ptr::from_mut(self)) }.len() >= len
+  }
 }
 
 /// A [`Storage`] in a block of the allocator `A`, aligned to 8 bytes on every target: the
@@ -89,10 +95,12 @@ unsafe impl<A: Allocator + Send> Send for Buf<A> {}
 // SAFETY: as above; nothing is written through a shared `Buf`.
 unsafe impl<A: Allocator + Sync> Sync for Buf<A> {}
 
-/// The layout of a block of `size` bytes: aligned to [`ALIGN`].
-const fn layout(size: usize) -> Layout {
-  // SAFETY: `ALIGN` is a power of two, and `size` is the size of a block that the allocator gave,
-  // or that a region asks for, at most the limit of the region, at most `isize::MAX`.
+/// The layout of the block of a `Buf`, of `size` bytes: aligned to [`ALIGN`].
+///
+/// # Safety
+/// `size` is the size of a layout that `Layout::from_size_align(size, ALIGN)` made.
+const unsafe fn layout(size: usize) -> Layout {
+  // SAFETY: per the caller.
   unsafe { Layout::from_size_align_unchecked(size, ALIGN) }
 }
 
@@ -110,8 +118,9 @@ impl<A: Allocator + Default> Default for Buf<A> {
   }
 }
 
-// SAFETY: a block of an allocator is at most `isize::MAX` bytes, here aligned to `ALIGN`, 8, and
-// the storage's alone; `grow` keeps its bytes, and moves it only when it returns `true`.
+// SAFETY: the block is of the size of a valid layout, so at most `isize::MAX` bytes, aligned to
+// `ALIGN`, 8, and the storage's alone: a clone has a block of its own. `grow` asks for a larger
+// block only, keeping its bytes, and moves it only when it returns `true`.
 unsafe impl<A: Allocator> Storage for Buf<A> {
   unsafe fn bytes(this: *mut Self) -> NonNull<[u8]> {
     // SAFETY: per the caller.
@@ -119,20 +128,26 @@ unsafe impl<A: Allocator> Storage for Buf<A> {
   }
 
   fn grow(&mut self, len: usize) -> bool {
+    if len <= self.block.len() {
+      return true;
+    }
+    let Ok(new) = Layout::from_size_align(len, ALIGN) else { return false };
     let block = if self.block.is_empty() {
-      self.alloc.allocate(layout(len))
+      self.alloc.allocate(new)
     } else {
-      // SAFETY: the block is of this allocator, as long as it says, and shorter than `len`.
-      unsafe { self.alloc.grow(self.block.cast(), layout(self.block.len()), layout(len)) }
+      // SAFETY: the block is of this allocator, of the size of `layout(block.len())`, which is
+      // valid and smaller than `new`.
+      unsafe { self.alloc.grow(self.block.cast(), layout(self.block.len()), new) }
     };
-    block.map(|block| self.block = block).is_ok()
+    // A block larger than asked is used up to `len`, so that its layout stays the one asked.
+    block.map(|block| self.block = NonNull::slice_from_raw_parts(block.cast(), len)).is_ok()
   }
 }
 
 impl<A: Allocator> Drop for Buf<A> {
   fn drop(&mut self) {
     if !self.block.is_empty() {
-      // SAFETY: the block is of this allocator, and as long as it says.
+      // SAFETY: the block is of this allocator, of the size of a valid layout that fits it.
       unsafe { self.alloc.deallocate(self.block.cast(), layout(self.block.len())) };
     }
   }
@@ -146,7 +161,8 @@ impl<A: Allocator + Clone> Clone for Buf<A> {
   fn clone(&self) -> Self {
     let mut copy = Self::new(self.alloc.clone());
     if !self.block.is_empty() {
-      let block = copy.alloc.allocate(layout(self.block.len()));
+      // SAFETY: the size of the block is that of a valid layout.
+      let block = copy.alloc.allocate(unsafe { layout(self.block.len()) });
       let block = block.expect("region exceeds what its allocator gives");
       // SAFETY: both blocks hold `self.block.len()` bytes, and are distinct; the bytes are
       // copied as they are, initialized or not.
@@ -169,22 +185,18 @@ const fn aligned_element<U>() {
 }
 
 // SAFETY: the array is its bytes, at most `isize::MAX` as any value, aligned to 8 since `U` is;
-// `MaybeUninit` holds any bytes. They are where the array is, and reached through `this`. It does
-// not grow.
+// `MaybeUninit` holds any bytes. They are where the array is, and reached through `this`; a copy
+// is another array. It does not grow.
 unsafe impl<U, const N: usize> Storage for [MaybeUninit<U>; N] {
   unsafe fn bytes(this: *mut Self) -> NonNull<[u8]> {
     aligned_element::<U>();
     // SAFETY: per the caller, `this` is not null.
     unsafe { NonNull::slice_from_raw_parts(NonNull::new_unchecked(this.cast()), size_of::<Self>()) }
   }
-
-  fn grow(&mut self, _: usize) -> bool {
-    false
-  }
 }
 
-// SAFETY: as for an array, for the slice that the reference borrows, whose bytes are reached
-// through it.
+// SAFETY: as for an array, for the slice that the reference borrows uniquely, whose bytes are
+// reached through it.
 unsafe impl<U> Storage for &mut [MaybeUninit<U>] {
   unsafe fn bytes(this: *mut Self) -> NonNull<[u8]> {
     aligned_element::<U>();
@@ -196,9 +208,5 @@ unsafe impl<U> Storage for &mut [MaybeUninit<U>] {
         slice.len() * size_of::<U>(),
       )
     }
-  }
-
-  fn grow(&mut self, _: usize) -> bool {
-    false
   }
 }

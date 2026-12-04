@@ -411,15 +411,10 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         let gs: Vec<Ident> = (0..v.fields.len()).map(|k| format_ident!("__F{k}")).collect();
         mirrors.push(quote!(struct #bname<#(#gs),*>(#(#gs),*);));
         let destructure = quote!(Self(#(#binds),*));
-        mirrors.push(builder(
-          &bname,
-          &gs,
-          &v.fields,
-          &into[i],
-          (destructure, &binds),
-          tag_emit,
-          &offs,
-        ));
+        let emit =
+          builder(&bname, &gs, &v.fields, &into[i], (destructure, &binds), tag_emit, &offs);
+        // A user cannot name the builder, so a compiler error does not suggest it.
+        mirrors.push(quote!(#[diagnostic::do_not_recommend] #emit));
         ctors.push(ctor(cname, doc, &v.fields, &into[i], (&bname, false)));
         // Tells the dead-code lint that the variant is built, by the constructor.
         built.push(quote!(let _ = |#(#binds),*| Self::#vname #pat;));
