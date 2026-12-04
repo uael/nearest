@@ -1,7 +1,6 @@
 use core::{
-  alloc::{Allocator, Layout},
   marker::PhantomData,
-  mem::{self, MaybeUninit, needs_drop},
+  mem::{MaybeUninit, needs_drop},
   num::NonZero,
   ptr::{self, NonNull},
   slice,
@@ -10,7 +9,7 @@ use core::{
 use puns::Pun;
 
 use crate::{
-  Near, Offset,
+  Near, Offset, Storage,
   edit::{Handle, ListEdit, OptionEdit, Plain, PlainEdit, Raw, StrEdit},
   near::offset,
 };
@@ -69,35 +68,18 @@ pub const fn fits_behind<T: Flat, O: Offset>() {
   };
 }
 
-/// The layout of a block of `size` bytes: aligned to [`ALIGN`].
-const fn layout(size: usize) -> Layout {
-  // SAFETY: `ALIGN` is a power of two, and `size` is at most the limit of a region, at most
-  // `isize::MAX` rounded down to a multiple of `ALIGN`.
-  unsafe { Layout::from_size_align_unchecked(size, ALIGN) }
-}
-
-/// The bytes of a region: a block of its allocator, of which the first `len` are in use.
+/// The bytes of a region and what the region knows of them, without the type of its root: what
+/// handles, builders and moved values reach.
 ///
-/// The region holds a `Buf<A>`. Handles and builders, which have no allocator type, reach it as a
-/// `Buf`, which is `Buf<dyn Allocator>`: only a growth calls the allocator, through its vtable.
-/// The block does not move when its region moves; the allocator moves with it, inside.
-///
-/// The allocator zeroes the bytes it adds to the block (`allocate_zeroed`, `grow_zeroed`), so it
-/// may hold memory of any content, and the region zeroes nothing itself but what a loaded image
-/// does not cover.
-///
-/// Invariants, also while unwinding: `len <= block.len() <= max`, so every distance fits every
-/// pointer of the region, and the bytes of the block past `len` are zero. If the block is not
-/// empty, it is a block of `alloc` that fits `layout(block.len())`; if it is, the region has none.
-#[repr(C)]
-pub struct Buf<A: ?Sized + Allocator = dyn Allocator> {
-  /// The address of this buffer, where its region was last bound (`Region::bind`). Every access
-  /// of an edit goes through it, so that all of them have the same provenance; a handle, whose
-  /// address is the buffer, reads it first. It is the first field (`repr(C)`) so that a handle
-  /// reads it without knowing `A`.
-  pub(crate) me: *mut Buf,
-  /// The block, of at most `max` bytes.
-  block: NonNull<[u8]>,
+/// Invariants, also while unwinding: `len <= max`, and `len` is at most the bytes of the storage,
+/// so every distance fits every pointer of the region; the bytes of the storage past `len` are
+/// zero, up to `max`.
+pub struct Bump<S> {
+  /// The address of this `Bump`, written by `Region::bind` where the region is, before every
+  /// edit. Every access of an edit goes through it, so that all of them have the provenance of the
+  /// borrow of the region; a handle, whose address is the `Bump`, reads it first.
+  pub(crate) me: *mut Bump<S>,
+  /// Bytes in use.
   len: usize,
   /// The limit of the region (see [`limit`]).
   max: usize,
@@ -109,156 +91,143 @@ pub struct Buf<A: ?Sized + Allocator = dyn Allocator> {
   /// the padding of its value as uninitialized: handing out a `&mut` that reaches a type with
   /// padding clears it (`Raw::handed`).
   pub(crate) init: bool,
-  alloc: A,
+  storage: S,
 }
 
-// SAFETY: `block` is the region's own block, and `me` the address of the buffer itself, used
-// while the region is borrowed mutably; a buffer is `Send` or `Sync` as its allocator is.
-unsafe impl<A: ?Sized + Allocator + Send> Send for Buf<A> {}
-// SAFETY: as above; nothing is written through a shared `Buf`.
-unsafe impl<A: ?Sized + Allocator + Sync> Sync for Buf<A> {}
+// SAFETY: `me` is the address of the `Bump` itself, used while the region is borrowed mutably; a
+// `Bump` is `Send` or `Sync` as its storage is.
+unsafe impl<S: Send> Send for Bump<S> {}
+// SAFETY: as above; nothing is written through a shared `Bump`.
+unsafe impl<S: Sync> Sync for Bump<S> {}
 
-/// `buf` as handles reach it: its allocator behind a `dyn`, whose lifetime is erased. A `Buf` is
-/// only used while its region is borrowed mutably, during which the allocator lives.
-#[expect(clippy::transmute_ptr_to_ptr, reason = "a cast cannot extend the lifetime of a `dyn`")]
-pub const fn erase<A: Allocator>(buf: *mut Buf<A>) -> *mut Buf {
-  // SAFETY: the same pointer, address and vtable, of a type that differs only by a lifetime.
-  unsafe { mem::transmute::<*mut Buf<dyn Allocator + '_>, *mut Buf>(buf) }
-}
-
-impl<A: Allocator> Buf<A> {
-  /// An empty buffer, with no block, in `alloc`, for a region of at most `max` bytes, a multiple
-  /// of [`ALIGN`] that every distance fits.
-  pub(crate) const fn new(alloc: A, max: usize) -> Self {
-    Self {
-      me: erase(ptr::null_mut::<Self>()),
-      block: NonNull::slice_from_raw_parts(NonNull::dangling(), 0),
-      len: 0,
-      max,
-      loaded: 0,
-      init: true,
-      alloc,
-    }
+impl<S: Storage> Bump<S> {
+  /// No bytes in use in `storage`, for a region of at most `max` bytes, a multiple of [`ALIGN`]
+  /// that every distance fits. The bytes of the storage are zeroed.
+  pub(crate) fn new(storage: S, max: usize) -> Self {
+    let mut bump = Self { me: ptr::null_mut(), len: 0, max, loaded: 0, init: true, storage };
+    bump.zero(0);
+    bump
   }
 
-  /// A buffer in `alloc` holding a copy of the `len` bytes at `src`, the image of a region of at
-  /// most `max` bytes, or `None` if the allocator does not give a block for them.
+  /// A region of at most `max` bytes in `storage` holding a copy of the `len` bytes at `src`, its
+  /// image, or `None` if the storage does not give that many.
   ///
   /// # Safety
-  /// `src` is valid for reading `len` bytes, outside a new block, and `len <= max`.
-  pub(crate) unsafe fn copy_of(alloc: A, max: usize, src: *const u8, len: usize) -> Option<Self> {
-    let mut buf = Self::new(alloc, max);
-    let block = buf.alloc.allocate(layout(len)).ok()?;
-    let block = NonNull::slice_from_raw_parts(block.cast::<u8>(), block.len().min(max));
-    // SAFETY: the block is new and holds at least `len` bytes, the image; the bytes after it are
-    // of any content, and zeroed up to what the region uses of the block.
-    unsafe {
-      ptr::copy_nonoverlapping(src, block.cast::<u8>().as_ptr(), len);
-      block.cast::<u8>().add(len).write_bytes(0, block.len() - len);
+  /// `src` is valid for reading `len` bytes, outside `storage`, and `len <= max`.
+  pub(crate) unsafe fn copy_of(storage: S, max: usize, src: *const u8, len: usize) -> Option<Self> {
+    let mut bump = Self::new(storage, max);
+    if !bump.room(len, len) {
+      return None;
     }
-    (buf.block, buf.len, buf.loaded) = (block, len, len);
-    Some(buf)
+    // SAFETY: the storage holds at least `len` bytes, and `src` is not in it.
+    unsafe { ptr::copy_nonoverlapping(src, Self::ptr(&raw mut bump), len) };
+    (bump.len, bump.loaded) = (len, len);
+    Some(bump)
   }
-}
 
-impl<A: ?Sized + Allocator> Buf<A> {
+  /// Writes `me` where the `Bump` is now, and returns it.
+  pub(crate) const fn bind(&mut self) -> *mut Self {
+    self.me = &raw mut *self;
+    self.me
+  }
+
   /// Bytes in use.
   pub(crate) const fn len(&self) -> usize {
     self.len
   }
 
-  /// Byte 0, for writing.
-  pub(crate) const fn ptr(&self) -> *mut u8 {
-    self.block.cast::<u8>().as_ptr()
+  /// Byte 0, for writing through `this`.
+  ///
+  /// # Safety
+  /// `this` points to a live `Bump`.
+  pub(crate) unsafe fn ptr(this: *mut Self) -> *mut u8 {
+    // SAFETY: per the caller.
+    unsafe { S::bytes(&raw mut (*this).storage).cast().as_ptr() }
   }
 
   /// Byte 0, for reading.
-  pub(crate) const fn base(&self) -> *const u8 {
-    self.ptr()
+  pub(crate) fn base(&self) -> *const u8 {
+    // SAFETY: the storage is live; the bytes are only read.
+    unsafe { S::bytes(ptr::from_ref(&self.storage).cast_mut()).cast().as_ptr() }
+  }
+
+  /// The bytes that the region may use: those of the storage, up to the limit.
+  fn room_now(&self) -> usize {
+    // SAFETY: as for `base`.
+    unsafe { S::bytes(ptr::from_ref(&self.storage).cast_mut()).len() }.min(self.max)
+  }
+
+  /// Zeroes the bytes of the storage from `from`, up to the limit.
+  fn zero(&mut self, from: usize) {
+    let to = self.room_now();
+    if from < to {
+      // SAFETY: `from < to`, within the bytes of the storage, reached through `self`.
+      unsafe { Self::ptr(&raw mut *self).add(from).write_bytes(0, to - from) };
+    }
   }
 
   /// `size` zeroed bytes (bytes past `len` are never written) whose byte `inset` is aligned to
-  /// `align`; returns their position. Below the end of the block it calls nothing; past it, the
-  /// block doubles, to at least 64 bytes.
+  /// `align`; returns their position. Within the bytes of the storage it calls nothing; past
+  /// them, the storage doubles, to at least 64 bytes.
   #[inline]
   pub(crate) fn alloc(&mut self, size: usize, align: usize, inset: usize) -> usize {
     let at = align_up(self.len + inset, align) - inset;
     let end = at.saturating_add(size);
-    if end > self.block.len() {
-      self.grow(end, end.max(self.block.len().saturating_mul(2)).max(64));
+    let room = self.room_now();
+    if end > room {
+      self.grow(end, end.max(room.saturating_mul(2)).max(64));
     }
     self.len = end;
     at
   }
 
-  /// Makes the block at least `end` bytes, asking the allocator for `want`, at most the limit, if
-  /// it is shorter, or for `end` if it does not give `want`: a buffer of a fixed size may hold
-  /// what is needed, not what a growth would like.
+  /// Makes `end` bytes available, asking the storage for `want`, at most the limit, or for
+  /// `end` if it does not give `want`: a storage of a fixed size may hold what is needed, not
+  /// what a growth would like.
   ///
   /// # Panics
-  /// If `end` is past the limit, or the allocator does not give the block; nothing changes then.
+  /// If `end` is past the limit, or the storage does not give the bytes; nothing changes then.
   #[cold]
   pub(crate) fn grow(&mut self, end: usize, want: usize) {
     assert!(end <= self.max, "region exceeds what its pointers reach");
+    assert!(self.room(end, want), "region exceeds what its storage gives");
+  }
+
+  /// [`grow`](Self::grow) without the panics: whether the storage gave the bytes.
+  fn room(&mut self, end: usize, want: usize) -> bool {
+    let room = self.room_now();
     // Not `clamp`: a limit below 64 (an `Offset` of the user's) is not a reason to panic.
     let want = want.min(self.max);
-    let given = end <= self.block.len() || self.regrow(want) || (end < want && self.regrow(end));
-    assert!(given, "region exceeds what its allocator gives");
-  }
-
-  /// Asks the allocator for a block of `size` bytes, more than the block has, zeroed past it and
-  /// holding its bytes, or for the first block: whether it gave it. If not, the block is as
-  /// before.
-  fn regrow(&mut self, size: usize) -> bool {
-    let new = layout(size);
-    let block = if self.block.is_empty() {
-      self.alloc.allocate_zeroed(new)
-    } else {
-      // SAFETY: the block is of this allocator, fits `layout(block.len())`, and is shorter.
-      unsafe { self.alloc.grow_zeroed(self.block.cast(), layout(self.block.len()), new) }
-    };
-    let Ok(block) = block else { return false };
-    // A block larger than asked is used up to the limit: `layout` of that still fits it, and a
-    // later growth zeroes from there, where the allocator zeroed the whole block.
-    self.block = NonNull::slice_from_raw_parts(block.cast(), block.len().min(self.max));
-    true
-  }
-}
-
-impl<A: ?Sized + Allocator> Drop for Buf<A> {
-  fn drop(&mut self) {
-    if !self.block.is_empty() {
-      // SAFETY: the block is of this allocator, and fits `layout(block.len())`.
-      unsafe { self.alloc.deallocate(self.block.cast(), layout(self.block.len())) };
+    let given = end <= room || self.storage.grow(want) || (end < want && self.storage.grow(end));
+    if given {
+      self.zero(room);
     }
+    given
   }
 }
 
-impl<A: Allocator + Clone> Clone for Buf<A> {
+impl<S: Storage + Clone> Clone for Bump<S> {
   fn clone(&self) -> Self {
-    // SAFETY: the bytes in use are in this block, not in a new one, and within the limit.
-    let buf = unsafe { Self::copy_of(self.alloc.clone(), self.max, self.base(), self.len) };
-    let mut buf = buf.expect("region exceeds what its allocator gives");
-    (buf.init, buf.loaded) = (self.init, self.loaded);
-    buf
+    let Self { len, max, loaded, init, .. } = *self;
+    Self { me: ptr::null_mut(), len, max, loaded, init, storage: self.storage.clone() }
   }
 }
 
 /// Where values are written: a region's buffer, reached through a raw pointer so that no
 /// reference to it outlives a statement.
-pub struct Sink {
-  buf: *mut Buf,
+pub struct Sink<S> {
+  buf: *mut Bump<S>,
 }
 
-impl Sink {
+impl<S: Storage> Sink<S> {
   /// # Safety
-  /// `buf` points to a live `Buf` while the sink is used, and every access to that `Buf`
+  /// `buf` points to a live `Bump` while the sink is used, and every access to that `Bump`
   /// meanwhile goes through `buf` (its `me` during an edit).
-  pub(crate) const unsafe fn new(buf: *mut Buf) -> Self {
+  pub(crate) const unsafe fn new(buf: *mut Bump<S>) -> Self {
     Self { buf }
   }
 
-  pub(crate) const fn buf(&self) -> *mut Buf {
+  pub(crate) const fn buf(&self) -> *mut Bump<S> {
     self.buf
   }
 
@@ -272,9 +241,9 @@ impl Sink {
   /// # Safety
   /// `at + size_of::<P>()` is within the allocated bytes.
   #[inline]
-  pub(crate) const unsafe fn write<P: Copy>(&mut self, at: usize, v: P) {
+  pub(crate) unsafe fn write<P: Copy>(&mut self, at: usize, v: P) {
     // SAFETY: in bounds per the caller.
-    unsafe { (*self.buf).ptr().add(at).cast::<P>().write_unaligned(v) }
+    unsafe { Bump::ptr(self.buf).add(at).cast::<P>().write_unaligned(v) }
   }
 
   /// Points the pointer of `O` at `at` to `pointee`.
@@ -304,10 +273,10 @@ impl Sink {
 ///
 /// # Safety
 /// `at` holds a non-null pointer of `O` in `buf`.
-pub unsafe fn aim<O: Offset>(buf: *mut Buf, at: usize) -> usize {
+pub unsafe fn aim<O: Offset, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize {
   offset::<O>();
   // SAFETY: per the caller.
-  let off = unsafe { (*buf).base().add(at).cast::<O>().read_unaligned() };
+  let off = unsafe { Bump::ptr(buf).add(at).cast::<O>().read_unaligned() };
   at.wrapping_add_signed(off.to_isize())
 }
 
@@ -315,10 +284,10 @@ pub unsafe fn aim<O: Offset>(buf: *mut Buf, at: usize) -> usize {
 ///
 /// # Safety
 /// `at` holds that length in `buf`.
-unsafe fn read_len<O: Offset>(buf: *mut Buf, at: usize) -> usize {
+unsafe fn read_len<O: Offset, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize {
   offset::<O>();
   // SAFETY: per the caller.
-  unsafe { (*buf).base().add(at).cast::<O>().read_unaligned().to_isize().cast_unsigned() }
+  unsafe { Bump::ptr(buf).add(at).cast::<O>().read_unaligned().to_isize().cast_unsigned() }
 }
 
 /// Types that may live in a region: plain data, [`Near`] pointers, and types made with
@@ -326,18 +295,17 @@ unsafe fn read_len<O: Offset>(buf: *mut Buf, at: usize) -> usize {
 ///
 /// | Type | [`Edit`](Flat::Edit) |
 /// |---|---|
-/// | `u8`..`u64`, `i8`..`i64`, `f32`, `f64`, `bool`, `char`, `NonZero` integers, `puns::num` | [`PlainEdit<'e, Self>`] |
-/// | `[T; N]`, `T: Flat + Copy` | [`PlainEdit<'e, Self>`] |
-/// | `Near<T, O>` | `Edit<'e, T>`, the pointee's handle |
-/// | `Near<[T], O>` | [`ListEdit<'e, T, O>`] |
-/// | `Near<str, O>` | [`StrEdit<'e, O>`] |
-/// | `Option<Near<T, O>>` | [`OptionEdit<'e, T, O>`] |
+/// | `u8`..`u64`, `i8`..`i64`, `f32`, `f64`, `bool`, `char`, `NonZero` integers, `puns::num` | [`PlainEdit<'e, Self, S>`] |
+/// | `[T; N]`, `T: Flat + Copy` | [`PlainEdit<'e, Self, S>`] |
+/// | `Near<T, O>` | `Edit<'e, T, S>`, the pointee's handle |
+/// | `Near<[T], O>` | [`ListEdit<'e, T, O, S>`] |
+/// | `Near<str, O>` | [`StrEdit<'e, O, S>`] |
+/// | `Option<Near<T, O>>` | [`OptionEdit<'e, T, O, S>`] |
 /// | `#[flat]` types | generated |
 ///
-/// Every stored type is `'static`, is not more aligned than a `u64` (the words of the memory of a
-/// region: 8 bytes on most 64-bit targets, 4 on `i686`), has a non-zero size and no drop glue; the
-/// last three are checked at compile time, and so is that no pointer leads to a type holding a
-/// narrower one (see [`Offset`]).
+/// `S` is the [`Storage`] of the region. Every stored type is `'static`, is not aligned to more
+/// than 8 bytes, has a non-zero size and no drop glue; the last three are checked at compile time,
+/// and so is that no pointer leads to a type holding a narrower one (see [`Offset`]).
 ///
 /// ```
 /// use nearest::{Flat, Near, flat};
@@ -362,10 +330,10 @@ unsafe fn read_len<O: Offset>(buf: *mut Buf, at: usize) -> usize {
 /// `REACH` is at most the `REACH` of every field; `edit` returns the handle of a valid `Self` at
 /// `at`.
 pub unsafe trait Flat: Pun + Sized + 'static {
-  /// The handle of a place holding a `Self`, during the edit `'e`: what
-  /// [`Region::edit`](crate::Region::edit) and field methods return a `&mut` to. See
+  /// The handle of a place holding a `Self` in a region of the storage `S`, during the edit
+  /// `'e`: what [`Region::edit`](crate::Region::edit) and field methods return a `&mut` to. See
   /// [`Edit`](crate::Edit).
-  type Edit<'e>: ?Sized + Handle<'e, Self::Value> + 'e;
+  type Edit<'e, S: Storage + 'e>: ?Sized + Handle<'e, Self::Value, S> + 'e;
 
   /// What a handle of a place of `Self` writes: `Self`, but what the pointee writes for
   /// `Near<T, O>`, whose handle is the pointee's.
@@ -374,11 +342,13 @@ pub unsafe trait Flat: Pun + Sized + 'static {
   /// What the getters of handles (field methods, `at`, `push`, `as_mut`, `Region::edit`, ..) give
   /// for a place of `Self`: `&'a mut Edit<'e, Self>`, but for plain data a [`Plain`], whose `*`
   /// is the value.
-  type Ref<'a, 'e: 'a>;
+  type Ref<'a, 'e: 'a, S: Storage + 'e>;
 
   /// The `Ref` of a handle.
   #[doc(hidden)]
-  fn reference<'a, 'e: 'a>(edit: &'a mut Self::Edit<'e>) -> Self::Ref<'a, 'e>;
+  fn reference<'a, 'e: 'a, S: Storage + 'e>(
+    edit: &'a mut Self::Edit<'e, S>,
+  ) -> Self::Ref<'a, 'e, S>;
 
   /// No pointers and no padding: may be copied as bytes. From the layout, which tells whether a
   /// field, at any depth, is a pointer (an eager aim), not to be given.
@@ -393,10 +363,13 @@ pub unsafe trait Flat: Pun + Sized + 'static {
   /// The handle of the `Self` at `at`.
   ///
   /// # Safety
-  /// `buf` is the `me` of a `Buf` holding a valid `Self` at `at`, borrowed for the edit `'e`;
+  /// `buf` is the `me` of a `Bump` holding a valid `Self` at `at`, borrowed for the edit `'e`;
   /// the place is only reached through the returned handle for `'a`.
   #[doc(hidden)]
-  unsafe fn edit<'a, 'e: 'a>(buf: *mut Buf, at: usize) -> &'a mut Self::Edit<'e>;
+  unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
+    buf: *mut Bump<S>,
+    at: usize,
+  ) -> &'a mut Self::Edit<'e, S>;
 
   /// Writes a deep copy of `self` at `at`: each field where it is, and for each pointer a copy of
   /// its pointee, allocated depth first in the order of the fields, which is the compact image.
@@ -407,7 +380,7 @@ pub unsafe trait Flat: Pun + Sized + 'static {
   /// `at` is allocated in the sink, aligned and sized for `Self`, and `self` is not in the sink's
   /// buffer.
   #[doc(hidden)]
-  unsafe fn store(&self, sink: &mut Sink, at: usize);
+  unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize);
 
   /// Re-aims every pointer of the `Self` at `at` in the buffer at `base` by `d` bytes: the value
   /// moved by `-d`, and what its pointers aim at did not. Nothing else is written.
@@ -423,7 +396,7 @@ pub unsafe trait Flat: Pun + Sized + 'static {
 ///
 /// # Safety
 /// As for [`Flat::store`].
-pub unsafe fn write_copy<T: Flat>(src: &T, sink: &mut Sink, at: usize) {
+pub unsafe fn write_copy<T: Flat, S: Storage>(src: &T, sink: &mut Sink<S>, at: usize) {
   // SAFETY: forwarded, for one element.
   unsafe { write_slice(slice::from_ref(src), sink, at) }
 }
@@ -432,12 +405,12 @@ pub unsafe fn write_copy<T: Flat>(src: &T, sink: &mut Sink, at: usize) {
 ///
 /// # Safety
 /// As for [`Flat::store`], with room for `src.len()` elements.
-unsafe fn write_slice<T: Flat>(src: &[T], sink: &mut Sink, at: usize) {
+unsafe fn write_slice<T: Flat, S: Storage>(src: &[T], sink: &mut Sink<S>, at: usize) {
   // SAFETY: plain data is its bytes, all initialized, and the destination is sized for it; other
   // elements are stored one by one.
   unsafe {
     if T::PLAIN {
-      let dst = (*sink.buf).ptr().add(at);
+      let dst = Bump::ptr(sink.buf).add(at);
       ptr::copy_nonoverlapping(src.as_ptr().cast::<u8>(), dst, size_of_val(src));
     } else {
       for (i, x) in src.iter().enumerate() {
@@ -453,14 +426,14 @@ unsafe fn write_slice<T: Flat>(src: &[T], sink: &mut Sink, at: usize) {
 /// `n` valid `T`s are at `at` in `buf`, `size_of::<T>()` apart, whose pointers aim where they
 /// did before the move.
 #[inline]
-unsafe fn shift<T: Flat>(buf: *mut Buf, at: usize, n: usize, d: isize) {
+unsafe fn shift<T: Flat, S: Storage>(buf: *mut Bump<S>, at: usize, n: usize, d: isize) {
   if T::PLAIN {
     return;
   }
   // SAFETY: per the caller, each a valid value of the buffer; the pointees did not move, so each
   // new distance is within the region.
   unsafe {
-    let base = (*buf).ptr();
+    let base = Bump::ptr(buf);
     for i in 0..n {
       T::shift(base, at + i * size_of::<T>(), d);
     }
@@ -471,11 +444,15 @@ unsafe fn shift<T: Flat>(buf: *mut Buf, at: usize, n: usize, d: isize) {
 ///
 /// # Safety
 /// A `T` is at `at` in `buf`.
-pub unsafe fn stash<T: Flat>(buf: *mut Buf, at: usize) -> MaybeUninit<T> {
+pub unsafe fn stash<T: Flat, S: Storage>(buf: *mut Bump<S>, at: usize) -> MaybeUninit<T> {
   let mut kept = MaybeUninit::<T>::uninit();
   // SAFETY: per the caller; the bytes are copied, not read as a `T`, so they stay what they are.
   unsafe {
-    ptr::copy_nonoverlapping((*buf).ptr().add(at), kept.as_mut_ptr().cast::<u8>(), size_of::<T>());
+    ptr::copy_nonoverlapping(
+      Bump::ptr(buf).add(at),
+      kept.as_mut_ptr().cast::<u8>(),
+      size_of::<T>(),
+    );
   }
   kept
 }
@@ -485,11 +462,16 @@ pub unsafe fn stash<T: Flat>(buf: *mut Buf, at: usize) -> MaybeUninit<T> {
 /// # Safety
 /// `kept` is the stash of a `T` at `from` in `buf`, whose pointees have not moved, and `to` is
 /// allocated for a `T`.
-pub unsafe fn unstash<T: Flat>(buf: *mut Buf, kept: &MaybeUninit<T>, from: usize, to: usize) {
+pub unsafe fn unstash<T: Flat, S: Storage>(
+  buf: *mut Bump<S>,
+  kept: &MaybeUninit<T>,
+  from: usize,
+  to: usize,
+) {
   // SAFETY: per the caller.
   unsafe {
-    ptr::copy_nonoverlapping(kept.as_ptr().cast::<u8>(), (*buf).ptr().add(to), size_of::<T>());
-    shift::<T>(buf, to, 1, distance(to, from));
+    ptr::copy_nonoverlapping(kept.as_ptr().cast::<u8>(), Bump::ptr(buf).add(to), size_of::<T>());
+    shift::<T, _>(buf, to, 1, distance(to, from));
   }
 }
 
@@ -497,20 +479,20 @@ pub unsafe fn unstash<T: Flat>(buf: *mut Buf, kept: &MaybeUninit<T>, from: usize
 ///
 /// # Safety
 /// A `T` is at `from` in `buf`, and `to` is allocated for a `T`.
-pub unsafe fn relocate<T: Flat>(buf: *mut Buf, from: usize, to: usize) {
+pub unsafe fn relocate<T: Flat, S: Storage>(buf: *mut Bump<S>, from: usize, to: usize) {
   // SAFETY: forwarded.
-  unsafe { move_elems::<T>(buf, from, to, 1) }
+  unsafe { move_elems::<T, _>(buf, from, to, 1) }
 }
 
 /// Moves the `T` at `at` to fresh bytes, where nothing reaches it; returns their position.
 ///
 /// # Safety
 /// A `T` is at `at` in `buf`.
-pub unsafe fn detach<T: Flat>(buf: *mut Buf, at: usize) -> usize {
+pub unsafe fn detach<T: Flat, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize {
   // SAFETY: per the caller; the fresh bytes are allocated before anything is read.
   unsafe {
     let kept = (*buf).alloc(size_of::<T>(), align_of::<T>(), 0);
-    relocate::<T>(buf, at, kept);
+    relocate::<T, _>(buf, at, kept);
     kept
   }
 }
@@ -521,13 +503,13 @@ pub unsafe fn detach<T: Flat>(buf: *mut Buf, at: usize) -> usize {
 ///
 /// # Safety
 /// `n` `T`s are at `from` in `buf`, and `to` is allocated for `n` of them.
-pub unsafe fn move_elems<T: Flat>(buf: *mut Buf, from: usize, to: usize, n: usize) {
+pub unsafe fn move_elems<T: Flat, S: Storage>(buf: *mut Bump<S>, from: usize, to: usize, n: usize) {
   // SAFETY: per the caller; a pointer's pointee is not one of the moved values (a value owns its
   // pointees, elsewhere), so it does not move.
   unsafe {
-    let p = (*buf).ptr();
+    let p = Bump::ptr(buf);
     ptr::copy(p.add(from), p.add(to), n * size_of::<T>());
-    shift::<T>(buf, to, n, distance(to, from));
+    shift::<T, _>(buf, to, n, distance(to, from));
   }
 }
 
@@ -535,10 +517,10 @@ pub unsafe fn move_elems<T: Flat>(buf: *mut Buf, from: usize, to: usize, n: usiz
 ///
 /// # Safety
 /// As for [`Flat::edit`].
-const unsafe fn plain_edit<'a, 'e: 'a, T: Flat + Copy>(
-  buf: *mut Buf,
+const unsafe fn plain_edit<'a, 'e: 'a, T: Flat + Copy, S: Storage + 'e>(
+  buf: *mut Bump<S>,
   at: usize,
-) -> &'a mut PlainEdit<'e, T> {
+) -> &'a mut PlainEdit<'e, T, S> {
   // SAFETY: per the caller.
   unsafe { PlainEdit::new(Raw::new(buf, at)) }
 }
@@ -547,7 +529,7 @@ const unsafe fn plain_edit<'a, 'e: 'a, T: Flat + Copy>(
 /// bytes, and it holds no pointer.
 macro_rules! data {
   () => {
-    unsafe fn store(&self, sink: &mut Sink, at: usize) {
+    unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
       // SAFETY: the caller allocated `at` for `Self`, whose bytes are all initialized.
       unsafe { sink.write(at, *self) }
     }
@@ -559,13 +541,18 @@ macro_rules! plain {
   ($($t:ty),*) => {$(
     // SAFETY: primitive values have no pointers and no padding (their layouts say so).
     unsafe impl Flat for $t {
-      type Edit<'e> = PlainEdit<'e, Self>;
+      type Edit<'e, S: Storage + 'e> = PlainEdit<'e, Self, S>;
       type Value = Self;
-      type Ref<'a, 'e: 'a> = Plain<'a, 'e, Self>;
-      fn reference<'a, 'e: 'a>(edit: &'a mut PlainEdit<'e, Self>) -> Plain<'a, 'e, Self> {
+      type Ref<'a, 'e: 'a, S: Storage + 'e> = Plain<'a, 'e, Self, S>;
+      fn reference<'a, 'e: 'a, S: Storage + 'e>(
+        edit: &'a mut PlainEdit<'e, Self, S>,
+      ) -> Plain<'a, 'e, Self, S> {
         Plain::new(edit)
       }
-      unsafe fn edit<'a, 'e: 'a>(buf: *mut Buf, at: usize) -> &'a mut PlainEdit<'e, Self> {
+      unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
+        buf: *mut Bump<S>,
+        at: usize,
+      ) -> &'a mut PlainEdit<'e, Self, S> {
         // SAFETY: forwarded.
         unsafe { plain_edit(buf, at) }
       }
@@ -588,8 +575,11 @@ mod num {
     u48be, u48bec, u48le, u48lec, u64be, u64bec, u64le, u64lec, u128be, u128bec, u128le, u128lec,
   };
 
-  use super::{Buf, Flat, Sink, plain_edit};
-  use crate::edit::{Plain, PlainEdit};
+  use super::{Bump, Flat, Sink, plain_edit};
+  use crate::{
+    Storage,
+    edit::{Plain, PlainEdit},
+  };
 
   macro_rules! numbers {
     ($([$($generics:tt)*] $t:ty;)+) => {$(
@@ -597,13 +587,18 @@ mod num {
       // or only those that its constructors make, which its layout tells and loading checks. A
       // `&mut Self` is given only for a valid `Self`, through which only a `Self` is written.
       unsafe impl<$($generics)*> Flat for $t {
-        type Edit<'e> = PlainEdit<'e, Self>;
+        type Edit<'e, S: Storage + 'e> = PlainEdit<'e, Self, S>;
         type Value = Self;
-        type Ref<'a, 'e: 'a> = Plain<'a, 'e, Self>;
-        fn reference<'a, 'e: 'a>(edit: &'a mut PlainEdit<'e, Self>) -> Plain<'a, 'e, Self> {
+        type Ref<'a, 'e: 'a, S: Storage + 'e> = Plain<'a, 'e, Self, S>;
+        fn reference<'a, 'e: 'a, S: Storage + 'e>(
+          edit: &'a mut PlainEdit<'e, Self, S>,
+        ) -> Plain<'a, 'e, Self, S> {
           Plain::new(edit)
         }
-        unsafe fn edit<'a, 'e: 'a>(buf: *mut Buf, at: usize) -> &'a mut PlainEdit<'e, Self> {
+        unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
+          buf: *mut Bump<S>,
+          at: usize,
+        ) -> &'a mut PlainEdit<'e, Self, S> {
           // SAFETY: forwarded.
           unsafe { plain_edit(buf, at) }
         }
@@ -636,18 +631,23 @@ mod num {
 // SAFETY: an array is its elements, without padding between them; `Copy` elements have no
 // pointers.
 unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
-  type Edit<'e> = PlainEdit<'e, Self>;
+  type Edit<'e, S: Storage + 'e> = PlainEdit<'e, Self, S>;
   type Value = Self;
-  type Ref<'a, 'e: 'a> = Plain<'a, 'e, Self>;
-  fn reference<'a, 'e: 'a>(edit: &'a mut PlainEdit<'e, Self>) -> Plain<'a, 'e, Self> {
+  type Ref<'a, 'e: 'a, S: Storage + 'e> = Plain<'a, 'e, Self, S>;
+  fn reference<'a, 'e: 'a, S: Storage + 'e>(
+    edit: &'a mut PlainEdit<'e, Self, S>,
+  ) -> Plain<'a, 'e, Self, S> {
     Plain::new(edit)
   }
-  unsafe fn edit<'a, 'e: 'a>(buf: *mut Buf, at: usize) -> &'a mut PlainEdit<'e, Self> {
+  unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
+    buf: *mut Bump<S>,
+    at: usize,
+  ) -> &'a mut PlainEdit<'e, Self, S> {
     fits::<Self>();
     // SAFETY: forwarded.
     unsafe { plain_edit(buf, at) }
   }
-  unsafe fn store(&self, sink: &mut Sink, at: usize) {
+  unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
     fits::<Self>();
     // SAFETY: the caller allocated `at` for the array. Element by element, so that the padding of
     // an element is not written.
@@ -659,19 +659,22 @@ unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
 
 // SAFETY: copies the pointee.
 unsafe impl<T: Flat, O: Offset> Flat for Near<T, O> {
-  type Edit<'e> = T::Edit<'e>;
+  type Edit<'e, S: Storage + 'e> = T::Edit<'e, S>;
   type Value = T::Value;
-  type Ref<'a, 'e: 'a> = T::Ref<'a, 'e>;
-  fn reference<'a, 'e: 'a>(edit: &'a mut T::Edit<'e>) -> T::Ref<'a, 'e> {
+  type Ref<'a, 'e: 'a, S: Storage + 'e> = T::Ref<'a, 'e, S>;
+  fn reference<'a, 'e: 'a, S: Storage + 'e>(edit: &'a mut T::Edit<'e, S>) -> T::Ref<'a, 'e, S> {
     T::reference(edit)
   }
   const REACH: u64 = O::LIMIT;
-  unsafe fn edit<'a, 'e: 'a>(buf: *mut Buf, at: usize) -> &'a mut T::Edit<'e> {
+  unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
+    buf: *mut Bump<S>,
+    at: usize,
+  ) -> &'a mut T::Edit<'e, S> {
     fits_behind::<T, O>();
     // SAFETY: a `Near` at `at` points to a valid `T`, owned by it alone.
-    unsafe { T::edit(buf, aim::<O>(buf, at)) }
+    unsafe { T::edit(buf, aim::<O, _>(buf, at)) }
   }
-  unsafe fn store(&self, sink: &mut Sink, at: usize) {
+  unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
     fits_behind::<T, O>();
     // SAFETY: the caller allocated `at` for a `Near`; the pointee is allocated before the source is
     // read, and the source is not in the sink's buffer, nor is its pointee.
@@ -689,19 +692,24 @@ unsafe impl<T: Flat, O: Offset> Flat for Near<T, O> {
 
 // SAFETY: copies the list.
 unsafe impl<T: Flat, O: Offset> Flat for Near<[T], O> {
-  type Edit<'e> = ListEdit<'e, T, O>;
+  type Edit<'e, S: Storage + 'e> = ListEdit<'e, T, O, S>;
   type Value = Self;
-  type Ref<'a, 'e: 'a> = &'a mut ListEdit<'e, T, O>;
-  fn reference<'a, 'e: 'a>(edit: &'a mut ListEdit<'e, T, O>) -> &'a mut ListEdit<'e, T, O> {
+  type Ref<'a, 'e: 'a, S: Storage + 'e> = &'a mut ListEdit<'e, T, O, S>;
+  fn reference<'a, 'e: 'a, S: Storage + 'e>(
+    edit: &'a mut ListEdit<'e, T, O, S>,
+  ) -> &'a mut ListEdit<'e, T, O, S> {
     edit
   }
   const REACH: u64 = O::LIMIT;
-  unsafe fn edit<'a, 'e: 'a>(buf: *mut Buf, at: usize) -> &'a mut ListEdit<'e, T, O> {
+  unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
+    buf: *mut Bump<S>,
+    at: usize,
+  ) -> &'a mut ListEdit<'e, T, O, S> {
     fits_behind::<T, O>();
     // SAFETY: forwarded.
     unsafe { ListEdit::new(Raw::new(buf, at)) }
   }
-  unsafe fn store(&self, sink: &mut Sink, at: usize) {
+  unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
     // SAFETY: the caller allocated `at` for a `Near`; the list is copied as `&[T]` builds one.
     unsafe { Emit::<Self>::emit(&**self, sink, at) }
   }
@@ -713,20 +721,25 @@ unsafe impl<T: Flat, O: Offset> Flat for Near<[T], O> {
 
 // SAFETY: copies the text.
 unsafe impl<O: Offset> Flat for Near<str, O> {
-  type Edit<'e> = StrEdit<'e, O>;
+  type Edit<'e, S: Storage + 'e> = StrEdit<'e, O, S>;
   type Value = Self;
-  type Ref<'a, 'e: 'a> = &'a mut StrEdit<'e, O>;
-  fn reference<'a, 'e: 'a>(edit: &'a mut StrEdit<'e, O>) -> &'a mut StrEdit<'e, O> {
+  type Ref<'a, 'e: 'a, S: Storage + 'e> = &'a mut StrEdit<'e, O, S>;
+  fn reference<'a, 'e: 'a, S: Storage + 'e>(
+    edit: &'a mut StrEdit<'e, O, S>,
+  ) -> &'a mut StrEdit<'e, O, S> {
     edit
   }
   const REACH: u64 = O::LIMIT;
-  unsafe fn edit<'a, 'e: 'a>(buf: *mut Buf, at: usize) -> &'a mut StrEdit<'e, O> {
+  unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
+    buf: *mut Bump<S>,
+    at: usize,
+  ) -> &'a mut StrEdit<'e, O, S> {
     // SAFETY: forwarded.
     unsafe { StrEdit::new(Raw::new(buf, at)) }
   }
-  unsafe fn store(&self, sink: &mut Sink, at: usize) {
+  unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
     // SAFETY: the caller allocated `at` for a `Near`.
-    unsafe { copy_str::<O>(sink, at, self) }
+    unsafe { copy_str::<O, _>(sink, at, self) }
   }
   unsafe fn shift(base: *mut u8, at: usize, d: isize) {
     // SAFETY: forwarded.
@@ -736,19 +749,24 @@ unsafe impl<O: Offset> Flat for Near<str, O> {
 
 // SAFETY: `None` is a zero offset; `Some` is the `Near`.
 unsafe impl<T: Flat, O: Offset> Flat for Option<Near<T, O>> {
-  type Edit<'e> = OptionEdit<'e, T, O>;
+  type Edit<'e, S: Storage + 'e> = OptionEdit<'e, T, O, S>;
   type Value = Self;
-  type Ref<'a, 'e: 'a> = &'a mut OptionEdit<'e, T, O>;
-  fn reference<'a, 'e: 'a>(edit: &'a mut OptionEdit<'e, T, O>) -> &'a mut OptionEdit<'e, T, O> {
+  type Ref<'a, 'e: 'a, S: Storage + 'e> = &'a mut OptionEdit<'e, T, O, S>;
+  fn reference<'a, 'e: 'a, S: Storage + 'e>(
+    edit: &'a mut OptionEdit<'e, T, O, S>,
+  ) -> &'a mut OptionEdit<'e, T, O, S> {
     edit
   }
   const REACH: u64 = O::LIMIT;
-  unsafe fn edit<'a, 'e: 'a>(buf: *mut Buf, at: usize) -> &'a mut OptionEdit<'e, T, O> {
+  unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
+    buf: *mut Bump<S>,
+    at: usize,
+  ) -> &'a mut OptionEdit<'e, T, O, S> {
     fits_behind::<T, O>();
     // SAFETY: forwarded.
     unsafe { OptionEdit::new(Raw::new(buf, at)) }
   }
-  unsafe fn store(&self, sink: &mut Sink, at: usize) {
+  unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
     offset::<O>();
     // SAFETY: the caller allocated `at` for a `Near`; `None` is a zero offset.
     unsafe {
@@ -789,13 +807,13 @@ unsafe fn moved<O: Offset>(base: *mut u8, at: usize, d: isize) {
 ///
 /// # Safety
 /// `at` holds a `Near<str, O>` in the sink.
-unsafe fn copy_str<O: Offset>(sink: &mut Sink, at: usize, s: &str) {
+unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str) {
   let w = size_of::<O>();
   let h = sink.alloc(s.len().saturating_add(w), w);
   // SAFETY: `h` was just allocated for the length and the bytes.
   unsafe {
     sink.write_len::<O>(h, s.len());
-    ptr::copy_nonoverlapping(s.as_ptr(), (*sink.buf).ptr().add(h + w), s.len());
+    ptr::copy_nonoverlapping(s.as_ptr(), Bump::ptr(sink.buf).add(h + w), s.len());
     sink.link::<O>(at, h);
   }
 }
@@ -836,7 +854,7 @@ pub unsafe trait Emit<T: Flat> {
   /// # Safety
   /// `at` is allocated in the sink, aligned and sized for `T`.
   #[doc(hidden)]
-  unsafe fn emit(self, sink: &mut Sink, at: usize);
+  unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize);
 
   /// `self` as a `T` that is its own bytes (`PLAIN`), if it is one; `emit` then only copies
   /// those bytes. Lets a list of numbers be filled without going through the sink.
@@ -848,7 +866,7 @@ pub unsafe trait Emit<T: Flat> {
 
 // SAFETY: a value is stored as itself; it is not in any region.
 unsafe impl<T: Flat> Emit<T> for T {
-  unsafe fn emit(self, sink: &mut Sink, at: usize) {
+  unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
     // SAFETY: forwarded.
     unsafe { write_copy(&self, sink, at) }
   }
@@ -860,7 +878,7 @@ unsafe impl<T: Flat> Emit<T> for T {
 // SAFETY: a deep copy is a valid `T`. A `&T` into a region cannot coexist with a handle of that
 // region, so it is not in the sink's buffer.
 unsafe impl<T: Flat> Emit<T> for &T {
-  unsafe fn emit(self, sink: &mut Sink, at: usize) {
+  unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
     // SAFETY: forwarded.
     unsafe { write_copy(self, sink, at) }
   }
@@ -874,7 +892,7 @@ pub struct New<E>(pub E);
 
 // SAFETY: allocates and writes the pointee, then links to it.
 unsafe impl<T: Flat, O: Offset, E: Emit<T>> Emit<Near<T, O>> for New<E> {
-  unsafe fn emit(self, sink: &mut Sink, at: usize) {
+  unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
     fits_behind::<T, O>();
     let t = sink.alloc(size_of::<T>(), align_of::<T>());
     // SAFETY: `t` was just allocated for a `T`.
@@ -887,7 +905,7 @@ unsafe impl<T: Flat, O: Offset, E: Emit<T>> Emit<Near<T, O>> for New<E> {
 
 // SAFETY: `Some(near)` has the bytes of `near`.
 unsafe impl<T: Flat, O: Offset, E: Emit<T>> Emit<Option<Near<T, O>>> for New<E> {
-  unsafe fn emit(self, sink: &mut Sink, at: usize) {
+  unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
     // SAFETY: forwarded.
     unsafe { Emit::<Near<T, O>>::emit(self, sink, at) }
   }
@@ -895,16 +913,16 @@ unsafe impl<T: Flat, O: Offset, E: Emit<T>> Emit<Option<Near<T, O>>> for New<E> 
 
 // SAFETY: copies the text.
 unsafe impl<O: Offset> Emit<Near<str, O>> for &str {
-  unsafe fn emit(self, sink: &mut Sink, at: usize) {
+  unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
     // SAFETY: forwarded.
-    unsafe { copy_str::<O>(sink, at, self) }
+    unsafe { copy_str::<O, _>(sink, at, self) }
   }
 }
 
 // SAFETY: copies the slice, which is not in the sink's buffer (as for `&T`).
 unsafe impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
-  unsafe fn emit(self, sink: &mut Sink, at: usize) {
-    let mut list = List::<O>::new::<T>(sink, self.len());
+  unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
+    let mut list = List::<O>::new::<T, _>(sink, self.len());
     // SAFETY: the list has room for the elements.
     unsafe {
       write_slice(self, sink, list.elem::<T>(0));
@@ -919,9 +937,9 @@ pub struct Seq<I>(pub I);
 
 // SAFETY: writes the elements into a list, then links to it.
 unsafe impl<T: Flat, O: Offset, I: IntoIterator<Item: Emit<T>>> Emit<Near<[T], O>> for Seq<I> {
-  unsafe fn emit(self, sink: &mut Sink, at: usize) {
+  unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
     let items = self.0.into_iter();
-    let mut list = List::<O>::new::<T>(sink, items.size_hint().0);
+    let mut list = List::<O>::new::<T, _>(sink, items.size_hint().0);
     // SAFETY: a new block, filled by `extend`.
     unsafe {
       list.extend(sink, items);
@@ -932,7 +950,7 @@ unsafe impl<T: Flat, O: Offset, I: IntoIterator<Item: Emit<T>>> Emit<Near<[T], O
 
 // SAFETY: as for `Seq`.
 unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> for [E; N] {
-  unsafe fn emit(self, sink: &mut Sink, at: usize) {
+  unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
     // SAFETY: forwarded.
     unsafe { Emit::<Near<[T], O>>::emit(Seq(self), sink, at) }
   }
@@ -943,9 +961,9 @@ macro_rules! tuples {
   ($($e:ident $x:ident)*) => {
     // SAFETY: as for `Seq`.
     unsafe impl<T: Flat, O: Offset, $($e: Emit<T>),*> Emit<Near<[T], O>> for ($($e,)*) {
-      unsafe fn emit(self, sink: &mut Sink, at: usize) {
+      unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
         let ($($x,)*) = self;
-        let list = &mut List::<O>::new::<T>(sink, 0 $(+ { let _ = &$x; 1 })*);
+        let list = &mut List::<O>::new::<T, _>(sink, 0 $(+ { let _ = &$x; 1 })*);
         // SAFETY: a new block, filled by `push`.
         unsafe {
           $(list.push(sink, $x);)*
@@ -973,7 +991,7 @@ pub struct List<O> {
 impl<O: Offset> List<O> {
   /// A new block with room for `cap` elements, its header `[cap][0]`. The elements are aligned
   /// for `T` and for `O`, and the header takes the two `O`s before them.
-  pub fn new<T: Flat>(sink: &mut Sink, cap: usize) -> Self {
+  pub fn new<T: Flat, S: Storage>(sink: &mut Sink<S>, cap: usize) -> Self {
     fits_behind::<T, O>();
     let header = 2 * size_of::<O>();
     let bytes = size_of::<T>().saturating_mul(cap).saturating_add(header);
@@ -998,12 +1016,13 @@ impl<O: Offset> List<O> {
   ///
   /// # Safety
   /// `at` holds a `Near<[T], O>` in `buf`.
-  pub unsafe fn read(buf: *mut Buf, at: usize) -> Self {
+  pub unsafe fn read<S: Storage>(buf: *mut Bump<S>, at: usize) -> Self {
     // SAFETY: the pointer leads to a list header.
     unsafe {
-      let head = aim::<O>(buf, at);
-      let len = read_len::<O>(buf, head);
-      let cap = if head < (*buf).loaded { len } else { read_len::<O>(buf, head - size_of::<O>()) };
+      let head = aim::<O, _>(buf, at);
+      let len = read_len::<O, _>(buf, head);
+      let cap =
+        if head < (*buf).loaded { len } else { read_len::<O, _>(buf, head - size_of::<O>()) };
       Self { head, len, cap, _o: PhantomData }
     }
   }
@@ -1019,15 +1038,15 @@ impl<O: Offset> List<O> {
   ///
   /// # Safety
   /// `self` is a block of `T`s in the sink's buffer whose first `len` elements are valid.
-  pub unsafe fn reserve<T: Flat>(&mut self, sink: &mut Sink) -> bool {
+  pub unsafe fn reserve<T: Flat, S: Storage>(&mut self, sink: &mut Sink<S>) -> bool {
     if self.len < self.cap {
       return false;
     }
     let cap = (self.cap * 2).max(4);
-    let new = Self::new::<T>(sink, cap);
+    let new = Self::new::<T, _>(sink, cap);
     // SAFETY: per the caller, and the new block has room for the elements.
     unsafe {
-      move_elems::<T>(sink.buf, self.elem::<T>(0), new.elem::<T>(0), self.len);
+      move_elems::<T, _>(sink.buf, self.elem::<T>(0), new.elem::<T>(0), self.len);
       sink.write_len::<O>(new.head, self.len);
     }
     (self.head, self.cap) = (new.head, cap);
@@ -1038,10 +1057,10 @@ impl<O: Offset> List<O> {
   ///
   /// # Safety
   /// As for [`reserve`](Self::reserve).
-  unsafe fn push<T: Flat>(&mut self, sink: &mut Sink, item: impl Emit<T>) {
+  unsafe fn push<T: Flat, S: Storage>(&mut self, sink: &mut Sink<S>, item: impl Emit<T>) {
     // SAFETY: per the caller; element `len` is within the room.
     unsafe {
-      self.reserve::<T>(sink);
+      self.reserve::<T, _>(sink);
       item.emit(sink, self.elem::<T>(self.len));
     }
     self.len += 1;
@@ -1051,7 +1070,11 @@ impl<O: Offset> List<O> {
   ///
   /// # Safety
   /// As for [`reserve`](Self::reserve).
-  unsafe fn extend<T: Flat>(&mut self, sink: &mut Sink, mut items: impl Iterator<Item: Emit<T>>) {
+  unsafe fn extend<T: Flat, S: Storage>(
+    &mut self,
+    sink: &mut Sink<S>,
+    mut items: impl Iterator<Item: Emit<T>>,
+  ) {
     loop {
       // Fast path: fill the room in one internal iteration, with no growth check. Plain values
       // are written straight through `base`, which is read again after anything else, since
@@ -1059,7 +1082,7 @@ impl<O: Offset> List<O> {
       let mut at = self.elem::<T>(self.len);
       let mut n = 0;
       // SAFETY: the sink's buffer is live.
-      let mut base = unsafe { (*sink.buf).ptr() };
+      let mut base = unsafe { Bump::ptr(sink.buf) };
       items.by_ref().take(self.cap - self.len).for_each(|item| {
         // SAFETY: `at` is an element of the room, sized for a `T`.
         unsafe {
@@ -1069,7 +1092,7 @@ impl<O: Offset> List<O> {
             ptr::copy_nonoverlapping(ptr::from_ref(v).cast::<u8>(), base.add(at), size_of::<T>());
           } else {
             item.emit(sink, at);
-            base = (*sink.buf).ptr();
+            base = Bump::ptr(sink.buf);
           }
         }
         at += size_of::<T>();
@@ -1091,29 +1114,13 @@ impl<O: Offset> List<O> {
   /// # Safety
   /// `self` is a block of `T`s in the sink's buffer whose first `len` elements are valid, and
   /// `at` holds a `Near<[T], O>` there.
-  pub unsafe fn finish(&self, sink: &mut Sink, at: usize) {
+  pub unsafe fn finish<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
     // SAFETY: per the caller.
     unsafe {
       sink.write_len::<O>(self.head, self.len);
       sink.link::<O>(at, self.head);
     }
   }
-}
-
-/// Wraps a closure that writes a `T`; used by the constructors `#[flat]` generates.
-///
-/// # Safety
-/// `f(sink, at)` writes a valid `T` at `at`, given the guarantees of [`Emit::emit`].
-#[doc(hidden)]
-pub unsafe fn make<T: Flat>(f: impl FnOnce(&mut Sink, usize)) -> impl Emit<T> {
-  struct Make<F>(F);
-  // SAFETY: the caller of `make` vouches for `F`.
-  unsafe impl<T: Flat, F: FnOnce(&mut Sink, usize)> Emit<T> for Make<F> {
-    unsafe fn emit(self, sink: &mut Sink, at: usize) {
-      (self.0)(sink, at);
-    }
-  }
-  Make(f)
 }
 
 #[cfg(test)]

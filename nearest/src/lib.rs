@@ -174,7 +174,7 @@
 //! too. Each field picks its width, and a type can take it as a parameter. The pointers of the
 //! root bound the region, and a pointer may only lead to types whose pointers are at least as
 //! wide (checked at compile time), so every distance fits. Building or editing past the bound
-//! panics, as growing past what the allocator gives does, and bytes longer than it do not load.
+//! panics, as growing past what the storage gives does, and bytes longer than it do not load.
 //!
 //! `i16`, `i32` (the default) and `i64` are in the byte order of the machine, as are the numbers
 //! of Rust (`u32`, `f64`, ...): the bytes of a region of them are those of the machine that wrote
@@ -290,7 +290,7 @@
 //! # Ok::<(), nearest::Error>(())
 //! ```
 //!
-//! An [`Error`] says what `puns` found, or that the allocator did not give a block for the bytes.
+//! An [`Error`] says what `puns` found, or that the storage did not give the bytes.
 //! For bytes that are trusted, or checked by the caller, [`Region::from_bytes_unchecked_in`] and
 //! [`view_unchecked`] skip the check and are `unsafe`. The bytes hold the layout of the target,
 //! its values in the byte order of their types, and distances and lengths as their [`Offset`]
@@ -304,7 +304,7 @@
 //! load back as the region, or else the bytes of a copy, and an error if those do not load either),
 //! and read back through [`Region::from_bytes_in`], so the bytes are checked and an [`Error`]
 //! becomes the format's error. Formats that have no bytes, such as JSON, write a sequence of
-//! numbers, which is read back too. Any allocator with `Default` can be read into. The bytes are
+//! numbers, which is read back too. Any storage with `Default` can be read into. The bytes are
 //! the same as `as_bytes` gives: with the layout of the target, and native-endian unless the types
 //! and the [`Offset`]s fix a byte order, so they suit caches and messages between builds of the
 //! same program, and a format shared across architectures only with types of a fixed byte order.
@@ -331,36 +331,38 @@
 //! # }
 //! ```
 //!
-//! # Allocators
+//! # Storage
 //!
-//! A region keeps its buffer in one block of an [`Allocator`](core::alloc::Allocator), aligned to
-//! 8 bytes on every target: `Region<T>` is `Region<T, Global>`, the global allocator, and
-//! [`Region::reserve`] makes room up front. [`Fixed`] gives a buffer of your own, on the stack or
-//! static, with no heap; growing past it panics, as growing past what the pointers reach does. A
-//! region in any allocator is built with [`Region::new_in`], and loaded with
-//! [`Region::from_bytes_in`]; everything else is the same. The block does not move with the
-//! region.
+//! A region keeps its bytes in a [`Storage`], aligned to 8 bytes on every target: `Region<T>` is
+//! `Region<T, Buf<Global>>`, a block of the global allocator, and [`Region::reserve`] makes room
+//! up front. [`Buf`] takes any other allocator. An array of `MaybeUninit<U>`, for a `U` aligned to
+//! 8 bytes, keeps the bytes in the region itself, and a slice of them in a buffer of your own, on
+//! the stack or static, with no heap; growing past it panics, as growing past what the pointers
+//! reach does. A region in any storage is built with [`Region::new_in`], and loaded with
+//! [`Region::from_bytes_in`]; everything else is the same.
 //!
 //! ```
 //! use core::mem::MaybeUninit;
 //!
-//! use nearest::{Fixed, Near, Region, flat};
+//! use nearest::{Near, Region, flat};
 //!
 //! #[flat]
 //! #[derive(Debug, PartialEq)]
 //! struct Block { id: u32, insts: Near<[u8]> }
 //!
-//! let mut bytes = [MaybeUninit::uninit(); 256];
-//! let mut r = Region::new_in(Block::new(0, [1, 2]), Fixed::new(&mut bytes));
+//! #[repr(C, align(8))]
+//! #[derive(Clone, Copy)]
+//! struct Word([u8; 8]);
+//!
+//! let mut r = Region::new_in(Block::new(0, [1, 2]), [MaybeUninit::<Word>::uninit(); 32]);
 //! r.edit().insts().push(3);
-//! let moved = r;
+//! let moved = r; // its bytes move with it
 //! assert_eq!(moved.insts[..], [1, 2, 3]);
 //! assert_eq!(*Region::new(&*moved), *moved); // the same value, on the heap
 //! ```
 //!
-//! The default feature `alloc` provides `Global` as the default. Without it the crate needs no
-//! allocator but the one a region names (`Region<T, Fixed<'_>>`), and loads and views bytes as
-//! with it.
+//! The default feature `alloc` provides `Buf<Global>` as the default. Without it the crate needs
+//! no allocator but the storage a region names, and loads and views bytes as with it.
 //!
 //! # Safety model
 //!
@@ -384,7 +386,7 @@
 //! Stored types must be aligned to at most 8 bytes, on every target, and have a non-zero size and
 //! no drop glue (checked at compile time). A region holds at most what the pointers of its root
 //! reach (2 GiB with the default `i32`; see [Pointer widths](#pointer-widths)), or what its
-//! allocator gives; growing past that panics.
+//! storage gives; growing past that panics.
 #![no_std]
 #![deny(missing_docs)]
 
@@ -394,14 +396,13 @@ extern crate alloc;
 mod aim;
 mod bytes;
 mod edit;
-mod fixed;
 mod flat;
 mod near;
 mod region;
+mod storage;
 
 pub use bytes::{Error, view, view_unchecked};
 pub use edit::{Handle, ListEdit, Old, OptionEdit, Plain, PlainEdit, StrEdit};
-pub use fixed::Fixed;
 pub use flat::{Emit, Flat};
 pub use near::{Near, Offset};
 /// Makes a struct or enum storable in a region.
@@ -497,8 +498,10 @@ pub use nearest_derive::flat;
 /// version that `nearest` uses.
 pub use puns;
 pub use region::Region;
+pub use storage::{Buf, Storage};
 
-/// The handle of a place holding a `T`, during the edit `'e`: `&mut Edit<'e, T>` is what
+/// The handle of a place holding a `T` in a region of the storage `S`, during the edit `'e`:
+/// `&mut Edit<'e, T>` (of a region in the default storage) is what
 /// [`Region::edit`], field methods and [`ListEdit::at`] return.
 ///
 /// Both lifetimes can be left out in a function that only takes a handle; one that returns a
@@ -526,21 +529,26 @@ pub use region::Region;
 /// hit(r.edit());
 /// assert_eq!((r.hits, &r.log[..]), (2, &[1, 2][..]));
 /// ```
-pub type Edit<'e, T> = <T as Flat>::Edit<'e>;
+pub type Edit<
+  'e,
+  T,
+  #[cfg(feature = "alloc")] S = Buf<alloc::alloc::Global>,
+  #[cfg(not(feature = "alloc"))] S,
+> = <T as Flat>::Edit<'e, S>;
 
 /// Plumbing for the code [`#[flat]`](flat) generates. Not public API.
 #[doc(hidden)]
 pub mod __private {
-  use crate::{Emit, Flat, Near, Offset};
+  use crate::{Emit, Flat, Near, Offset, Storage};
   pub use crate::{
     edit::Raw,
-    flat::{Buf, Sink, fits, make},
+    flat::{Bump, Sink, fits},
   };
 
   /// Names the handle of a variant with several fields, for `XMut`.
   pub trait Variant<const I: u8> {
-    /// The handle, during the edit `'e`.
-    type Edit<'e>: ?Sized;
+    /// The handle, during the edit `'e`, in a region of the storage `S`.
+    type Edit<'e, S: Storage + 'e>: ?Sized;
   }
 
   /// What a constructor takes for a field written `Near<..>`: for `Near<T>` a builder of the

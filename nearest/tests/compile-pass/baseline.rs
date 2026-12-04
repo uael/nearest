@@ -55,8 +55,8 @@ fn main() {
   let _ = Region::new(A::new(1));
   let _ = Region::new(S::new(Near::new(1)));
 
-  let mut bytes = [core::mem::MaybeUninit::uninit(); 256];
-  let mut fixed = Region::new_in(Block::new(0, (), None), nearest::Fixed::new(&mut bytes));
+  let mut bytes = [core::mem::MaybeUninit::<u64>::uninit(); 32];
+  let mut fixed = Region::new_in(Block::new(0, (), None), &mut bytes[..]);
   fixed.edit().insts().push(Inst::new(1, ()));
   let moved = fixed;
   let _ = moved.insts.len();

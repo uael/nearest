@@ -107,13 +107,13 @@ unsafe impl<const N: usize> Allocator for AtMost<N> {
 fn deserializes_into_any_allocator_with_a_default() {
   let r = tree();
   let bytes = image(&r);
-  let loaded: Region<Tree, AtMost<256>> =
+  let loaded: Region<Tree, nearest::Buf<AtMost<256>>> =
     serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
   assert_eq!(*loaded, *r);
   assert_eq!(loaded.as_bytes(), Some(bytes));
-  assert_de_tokens_error::<Region<Tree, AtMost<16>>>(
+  assert_de_tokens_error::<Region<Tree, nearest::Buf<AtMost<16>>>>(
     &[Token::Bytes(bytes)],
-    "the allocator did not give the block of the region",
+    "the storage did not give the bytes of the region",
   );
 }
 

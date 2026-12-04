@@ -156,7 +156,8 @@ jobs:
   # The time that Miri reports is not the one that passes: read the times of the jobs.
   #
   # On x86-64, every test that Miri runs. The tests of `tests/common/integration.rs` run in two
-  # allocators (`integration`: the global one, `user_alloc`, which also tests `Fixed`): the
+  # allocators (`integration`: the global one, `user_alloc`, which also tests arrays and slices,
+  # an array moved with its region among them): the
   # corruptions and the models, the heaviest, under Miri for the global allocator only (the check
   # of bytes and the edits do not depend on the allocator; both run them natively). On the
   # targets where what the code assumes of x86-64 does not hold, what the target can change: on

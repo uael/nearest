@@ -9,7 +9,7 @@ cargo build                          # Build all crates
 cargo test --all                     # All tests: unit, integration, compile-fail, doc tests
 cargo test --test integration        # Run only integration tests (regions in the global allocator)
 cargo test --test integration TESTNAME  # Run a single integration test
-cargo test --test user_alloc         # The same tests with an allocator written in the test, and `Fixed`
+cargo test --test user_alloc         # The same tests with an allocator written in the test, and arrays and slices
 cargo test --test width              # Pointers of every width (i16, i32, i64), their limits
 cargo test --release --test width -- --ignored  # A region past 2 GiB (about 4 GB of memory)
 cargo test -p nearest --features serde --test serde  # The `serde` feature
@@ -65,7 +65,7 @@ and vary by a third.
 
 ## Architecture
 
-**nearest** keeps a value and everything it points to in one buffer, a block of any allocator. Every
+**nearest** keeps a value and everything it points to in the bytes of a `Storage`: a block of any allocator, or an array or a slice. Every
 pointer is a 4-byte offset relative to its own address, so `Clone` is a `memcpy` and reading is
 plain `&T`; edits go through handles checked by the borrow checker. **`nearest/CLAUDE.md` is the
 specification** (public surface, invariants, mechanics, files, what is left out and why): read it

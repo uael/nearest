@@ -9,9 +9,14 @@ use std::{
 };
 
 use nearest::{
-  Edit, Error, Fixed, Near, Offset, Region, flat,
+  Edit, Error, Near, Offset, Region, flat,
   puns::{Error::Validity, Pun, layout::Endian, num},
 };
+
+/// An element of a storage of bytes of your own: aligned to 8 on every target.
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+struct Word([u8; 8]);
 
 /// The byte order of an offset, which its layout says, as the tests read it.
 trait Ordered: Offset {
@@ -194,9 +199,9 @@ fn edit<O: Offset>() {
   let compact = Region::new(&*r);
   assert!(compact.byte_len() < r.byte_len());
   assert_eq!(compact, r);
-  // Into another region, of another allocator: a copy.
-  let mut bytes = vec![MaybeUninit::uninit(); 4096];
-  let mut other = Region::new_in(leaf::<O>(0, ""), Fixed::new(&mut bytes));
+  // Into another region, of another storage: a copy.
+  let mut bytes = vec![MaybeUninit::<Word>::uninit(); 512];
+  let mut other = Region::new_in(leaf::<O>(0, ""), &mut bytes[..]);
   let e = r.edit();
   let moved = e.kids().remove(0);
   other.edit().kids().push(moved);
@@ -431,12 +436,11 @@ fn the_size_limit_panics_and_leaves_a_valid_region() {
   assert_eq!(compact[..], r[..]);
 }
 
-/// A block larger than the limit, as `Fixed` gives the whole buffer: the region uses none of it
-/// past the limit.
+/// A storage larger than the limit: the region uses none of it past the limit.
 #[test]
 fn a_block_past_the_size_limit_is_not_used() {
-  let mut bytes = vec![MaybeUninit::uninit(); 2 * LIMIT];
-  let mut r = Region::<Small, _>::new_in(Near::from_iter([0u32]), Fixed::new(&mut bytes));
+  let mut bytes = vec![MaybeUninit::<Word>::uninit(); 2 * LIMIT / size_of::<Word>()];
+  let mut r = Region::<Small, _>::new_in(Near::from_iter([0u32]), &mut bytes[..]);
   let full = catch_unwind(AssertUnwindSafe(|| {
     for i in 0..LIMIT as u32 {
       r.edit().push(i);

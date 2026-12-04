@@ -15,8 +15,8 @@ exclude = ["CLAUDE.md"]
 
 [features]
 default = ["alloc"]
-# The global allocator: `Region<T>`, whose blocks come from `Global`. Without it, regions take
-# their blocks from an allocator that they name, such as `Fixed` over a buffer.
+# The global allocator: `Region<T>`, whose bytes are a block of `Global`. Without it, regions
+# keep their bytes in a storage that they name, such as an array or a slice of yours.
 alloc = []
 # `Serialize` and `Deserialize` for `Region`: its bytes, checked when loaded.
 serde = ["alloc", "dep:serde"]
