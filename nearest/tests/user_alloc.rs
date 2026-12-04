@@ -227,5 +227,5 @@ fn an_empty_buf_is_aligned() {
   assert!(bytes.is_empty() && bytes.cast::<u8>().addr().get().is_multiple_of(8));
   // SAFETY: no element, at an address aligned for `u64`.
   let words = unsafe { core::slice::from_raw_parts(bytes.cast::<u64>().as_ptr(), 0) };
-  assert!(words.is_empty());
+  assert_eq!(words, [0u64; 0]);
 }
