@@ -1,23 +1,23 @@
-error[E0277]: `*mut nearest::__private::Buf` cannot be sent between threads safely
+error[E0277]: `*mut nearest::__private::Bump<Buf<std::alloc::Global>>` cannot be sent between threads safely
   --> tests/compile-fail/edit_old_to_another_thread.rs:12:13
    |
 12 |     s.spawn(move || drop(Region::new(old)));
    |       ----- -------^^^^^^^^^^^^^^^^^^^^^^^
    |       |     |
-   |       |     `*mut nearest::__private::Buf` cannot be sent between threads safely
+   |       |     `*mut nearest::__private::Bump<Buf<std::alloc::Global>>` cannot be sent between threads safely
    |       |     within this `{closure@$DIR/tests/compile-fail/edit_old_to_another_thread.rs:12:13: 12:20}`
    |       required by a bound introduced by this call
    |
-   = help: within `{closure@$DIR/tests/compile-fail/edit_old_to_another_thread.rs:12:13: 12:20}`, the trait `Send` is not implemented for `*mut nearest::__private::Buf`
-help: the trait `Send` is implemented for `nearest::__private::Buf<A>`
+   = help: within `{closure@$DIR/tests/compile-fail/edit_old_to_another_thread.rs:12:13: 12:20}`, the trait `Send` is not implemented for `*mut nearest::__private::Bump<Buf<std::alloc::Global>>`
+help: the trait `Send` is implemented for `nearest::__private::Bump<S>`
   --> src/flat.rs
    |
-   | unsafe impl<A: ?Sized + Allocator + Send> Send for Buf<A> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | unsafe impl<S: Send> Send for Bump<S> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required because it appears within the type `Old<'_, Row>`
   --> src/edit.rs
    |
-   | pub struct Old<'e, T> {
+   | pub struct Old<
    |            ^^^
 note: required because `old` is used within this closure
   --> tests/compile-fail/edit_old_to_another_thread.rs:12:38

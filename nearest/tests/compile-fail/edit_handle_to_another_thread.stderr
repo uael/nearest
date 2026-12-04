@@ -1,4 +1,4 @@
-error[E0277]: `*mut ()` cannot be sent between threads safely
+error[E0277]: `*mut Buf<std::alloc::Global>` cannot be sent between threads safely
   --> tests/compile-fail/edit_handle_to_another_thread.rs:14:13
    |
 14 |       s.spawn(|| {
@@ -9,23 +9,28 @@ error[E0277]: `*mut ()` cannot be sent between threads safely
    | |       required by a bound introduced by this call
 15 | |       h.kids().push(Row::new(2, ()));
 16 | |     });
-   | |_____^ `*mut ()` cannot be sent between threads safely
+   | |_____^ `*mut Buf<std::alloc::Global>` cannot be sent between threads safely
    |
-   = help: within `{closure@$DIR/tests/compile-fail/edit_handle_to_another_thread.rs:14:13: 14:15}`, the trait `Send` is not implemented for `*mut ()`
-   = note: required because it appears within the type `(&mut (), Row, *mut ())`
-note: required because it appears within the type `PhantomData<(&mut (), Row, *mut ())>`
+   = help: within `{closure@$DIR/tests/compile-fail/edit_handle_to_another_thread.rs:14:13: 14:15}`, the trait `Send` is not implemented for `*mut Buf<std::alloc::Global>`
+help: the trait `Send` is implemented for `Buf<A>`
+  --> src/storage.rs
+   |
+   | unsafe impl<A: Allocator + Send> Send for Buf<A> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required because it appears within the type `(&mut (), Row, *mut Buf<std::alloc::Global>)`
+note: required because it appears within the type `PhantomData<(&mut (), Row, *mut Buf<std::alloc::Global>)>`
   --> $RUST/core/src/marker.rs
-note: required because it appears within the type `nearest::__private::Raw<'_, Row>`
+note: required because it appears within the type `nearest::__private::Raw<'_, Row, Buf<std::alloc::Global>>`
   --> src/edit.rs
    |
-   | pub struct Raw<'e, T>(PhantomData<(&'e mut (), T, *mut ())>, [()]);
+   | pub struct Raw<'e, T, S>(PhantomData<(&'e mut (), T, *mut S)>, [()]);
    |            ^^^
-note: required because it appears within the type `__NearestEdit<'_>`
+note: required because it appears within the type `__NearestEdit<'_, Buf<std::alloc::Global>>`
   --> tests/compile-fail/edit_handle_to_another_thread.rs:5:1
    |
  5 | #[flat]
    | ^^^^^^^ required by this field
-   = note: required because it appears within the type `&mut __NearestEdit<'_>`
+   = note: required because it appears within the type `&mut __NearestEdit<'_, Buf<std::alloc::Global>>`
 note: required because `*h` is used within this closure
   --> tests/compile-fail/edit_handle_to_another_thread.rs:15:7
    |

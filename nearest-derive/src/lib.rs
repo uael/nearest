@@ -196,10 +196,10 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
       let bound = param(f, *into, p).0;
       quote!(impl #bound)
     });
-    let body = match members {
-      Some(members) => quote!(#bname { #(#members: #params),* }),
-      None => quote!(#bname(#(#params),*)),
-    };
+    let body = members.map_or_else(
+      || quote!(#bname(#(#params),*)),
+      |members| quote!(#bname { #(#members: #params),* }),
+    );
     // One parameter per field is the point of a constructor.
     let lint = (params.len() > 7).then(|| quote!(#[allow(clippy::too_many_arguments)]));
     quote! {

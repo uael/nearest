@@ -98,6 +98,7 @@ const fn layout(size: usize) -> Layout {
 
 impl<A: Allocator> Buf<A> {
   /// A storage with no block yet, which `alloc` gives when the region needs it.
+  #[must_use]
   pub const fn new(alloc: A) -> Self {
     Self { block: NonNull::slice_from_raw_parts(NonNull::dangling(), 0), alloc }
   }

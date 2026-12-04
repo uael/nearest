@@ -40,11 +40,6 @@ include!("common/integration.rs");
 // ---------------------------------------------------------------------------------------------
 // Arrays and slices
 
-/// An element of a storage of bytes of your own: aligned to 8 on every target.
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct Word([u8; 8]);
-
 /// The address of the root of a region.
 fn root<T>(r: &T) -> usize {
   std::ptr::from_ref(r).addr()

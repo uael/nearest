@@ -2,8 +2,7 @@ use core::{
   marker::PhantomData,
   mem::{MaybeUninit, needs_drop},
   num::NonZero,
-  ptr::{self, NonNull},
-  slice,
+  ptr, slice,
 };
 
 use puns::Pun;
@@ -75,7 +74,7 @@ pub const fn fits_behind<T: Flat, O: Offset>() {
 /// so every distance fits every pointer of the region; the bytes of the storage past `len` are
 /// zero, up to `max`.
 pub struct Bump<S> {
-  /// The address of this `Bump`, written by `Region::bind` where the region is, before every
+  /// The address of this `Bump`, written by `Bump::bind` where the region is, before every
   /// edit. Every access of an edit goes through it, so that all of them have the provenance of the
   /// borrow of the region; a handle, whose address is the `Bump`, reads it first.
   pub(crate) me: *mut Bump<S>,
