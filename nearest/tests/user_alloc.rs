@@ -121,7 +121,8 @@ fn a_region_in_a_slice() {
 /// A storage shorter than the first growth of a region, 64 bytes, holds what it needs.
 #[test]
 fn a_storage_shorter_than_a_growth() {
-  let r = nearest::Region::new_in(Lst::<u8>::new([1, 2]), [MaybeUninit::<nearest::Word>::uninit(); 2]);
+  let r =
+    nearest::Region::new_in(Lst::<u8>::new([1, 2]), [MaybeUninit::<nearest::Word>::uninit(); 2]);
   assert_eq!(r.items[..], [1, 2]);
 }
 
