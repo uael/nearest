@@ -223,7 +223,7 @@ fn an_empty_buf_is_aligned() {
   use nearest::{Buf, Storage};
   let b = Buf::new(Moving);
   // SAFETY: a live `Buf`.
-  let bytes = unsafe { Buf::bytes(&b) };
+  let bytes = unsafe { Buf::bytes(&raw const b) };
   assert!(bytes.is_empty() && bytes.cast::<u8>().addr().get().is_multiple_of(8));
   // SAFETY: no element, at an address aligned for `u64`.
   let words = unsafe { core::slice::from_raw_parts(bytes.cast::<u64>().as_ptr(), 0) };

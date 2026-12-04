@@ -151,7 +151,7 @@ impl<S: Storage> Bump<S> {
   /// Byte 0, for reading.
   pub(crate) fn base(&self) -> *const u8 {
     // SAFETY: the storage is live; the bytes are only read.
-    unsafe { S::bytes(&self.storage).cast().as_ptr() }
+    unsafe { S::bytes(&raw const self.storage).cast().as_ptr() }
   }
 
   /// `size` zeroed bytes (bytes past `len` are never written) whose byte `inset` is aligned to
@@ -175,7 +175,7 @@ impl<S: Storage> Bump<S> {
     let want = end.max(self.cap.saturating_mul(2)).max(64);
     self.grow(end, want);
     // SAFETY: as for `base`.
-    let room = unsafe { S::bytes(&self.storage).len() };
+    let room = unsafe { S::bytes(&raw const self.storage).len() };
     let to = want.min(self.max).min(room);
     // SAFETY: `cap <= to`, within the bytes of the storage, reached through `self`.
     unsafe { Self::ptr(&raw mut *self).add(self.cap).write_bytes(0, to - self.cap) };
@@ -198,7 +198,7 @@ impl<S: Storage> Bump<S> {
     // Not `clamp`: a limit below 64 (an `Offset` of the user's) is not a reason to panic.
     let want = want.min(self.max);
     // SAFETY: as for `base`.
-    let room = unsafe { S::bytes(&self.storage).len() };
+    let room = unsafe { S::bytes(&raw const self.storage).len() };
     // A storage that holds `end` bytes is not asked for more: `reserve` made them room.
     end <= room || self.storage.grow(want) || (end < want && self.storage.grow(end))
   }
