@@ -198,3 +198,34 @@ fn a_clone_has_bytes_of_its_own() {
     [MaybeUninit::<Word>::uninit(); 32],
   ));
 }
+
+/// Bytes that `reserve` made room for are used where they are: a storage that holds the bytes a
+/// growth needs is not asked for more, so the block of `Moving`, which moves on every growth,
+/// stays where it is until the region holds more.
+#[test]
+fn reserve_keeps_the_bytes_where_they_are() {
+  let mut r = region(Lst::<u32>::new([0]));
+  let reserved = r.byte_len() + 1000;
+  r.reserve(1000);
+  let at = root(&*r);
+  loop {
+    r.edit().items().push(1);
+    if r.byte_len() > reserved {
+      break;
+    }
+    assert_eq!(root(&*r), at);
+  }
+}
+
+/// An empty `Buf` gives no byte, at an address aligned to 8, as byte 0 of every storage is.
+#[test]
+fn an_empty_buf_is_aligned() {
+  use nearest::{Buf, Storage};
+  let b = Buf::new(Moving);
+  // SAFETY: a live `Buf`.
+  let bytes = unsafe { Buf::bytes(&b) };
+  assert!(bytes.is_empty() && bytes.cast::<u8>().addr().get().is_multiple_of(8));
+  // SAFETY: no element, at an address aligned for `u64`.
+  let words = unsafe { core::slice::from_raw_parts(bytes.cast::<u64>().as_ptr(), 0) };
+  assert!(words.is_empty());
+}

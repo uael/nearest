@@ -315,9 +315,9 @@ Only what cannot be known before:
 
 - **Size.** Growing past the limit (2 GiB with `i32` at the root), or past what the storage
   gives, panics before anything changes (the capacity overflow of `Vec`); it is only looked at
-  when the block is used up. `from_bytes_in` returns `Error::Alloc` instead (and
+  when `cap`, the zeroed end, is used up. `from_bytes_in` returns `Error::Alloc` instead (and
   `Error::Invalid(puns::Error::Size)` for bytes shorter than a `T` or longer than the limit). The
-  growth is `max(end, 2 * block, 64)` capped at the limit (not `clamp`, which panicked on a limit
+  growth is `max(end, 2 * cap, 64)` capped at the limit (not `clamp`, which panicked on a limit
   below 64, possible with an `Offset` of the user's).
 - **Indices.** `at`, `insert`, `remove`, `swap` panic out of bounds; `try_at` returns `None`.
 - **Loaded bytes.** The loaders check bytes from outside (see Bytes). A region built or edited
@@ -348,8 +348,8 @@ Only what cannot be known before:
   `replace` and `update` restore the old value.
 - **I8 — one provenance per edit.** `Region::edit` and `new_in` store the address of the region's
   `Bump`, from the borrow of the region, in `Bump::me` (`Bump::bind`), where the region is then.
-  A handle is a reference to a zero-sized place, which gives access to no byte: it reads `me` only
-  through its own reference; every other access of the edit (handles, `Sink`, `Old`) goes through
+  A handle is a reference to a zero-sized place, which has no write permission of its own and no
+  tag shared with the rest of the edit: it reads `me` through its own reference, then every access of the edit (handles, `Sink`, `Old`) goes through
   that pointer, each access a reborrow that ends with the statement, and the bytes of the storage
   through `Storage::bytes` of it. So no access invalidates a pointer kept by another part of the
   edit (Tree Borrows). `me` is only read during an edit, which borrows the region, so the region
@@ -625,14 +625,17 @@ values without pointers, several places are borrowed together through `Pin`:
 ## Storage
 
 `Region<T, S: Storage>` keeps its bytes in its storage. `Storage` is the least that a region asks
-of memory: `bytes(this)`, the bytes (a `NonNull<[u8]>`) aligned to `ALIGN` (8), of any content,
-valid for writes where `this` is, and the storage value's alone (a clone has bytes of its own);
-and `grow(len)`, whether the storage holds `len` bytes once it returns, changing nothing if it
-held them, keeping the bytes there were otherwise. `grow` is safe, so `Buf::grow` refuses a length
-that no `Layout` has, and does nothing for one that it holds (`a_storage_grows_only_to_more_bytes`,
-Miri). Its default is a storage that does not grow. `bytes` takes a raw pointer, not a reference, so that a storage
-that holds its bytes inline gives them with the provenance of the region's `&mut`, through `me`:
-from a `&self`, they would be read-only. The contract is the trait's `# Safety`.
+of memory: `bytes(this)`, which only reads `*this` (`Deref` passes a pointer from `&self`), the
+bytes (a `NonNull<[u8]>`) aligned to `ALIGN` (8), also when there are none (an empty `Buf` is at
+address 8), of any content, valid for writes where `this` is, and the storage value's alone, a
+clone holding a copy of them; and `grow(len)`, whether the storage holds `len` bytes once it
+returns, changing nothing if it held them, keeping the bytes there were otherwise. `grow` is safe,
+so `Buf::grow` refuses a length that no `Layout` has, and does nothing for one that it holds
+(`a_storage_grows_only_to_more_bytes`, Miri). Its default is a storage that does not grow.
+`bytes` takes a raw pointer, not a reference, so that a storage that holds its bytes inline gives
+them with the provenance of the region's `&mut`, through `me`: from a `&self`, they would be
+read-only. The contract is the trait's `# Safety`. `Region::clone` takes the bytes of
+`S::clone`, as the contract says: copying them again from the source would copy a `Buf` twice.
 
 - `Buf<A: Allocator>`: a block of `A` (`core::alloc::Allocator`, stable since 1.100), of the
   layout `layout(size)`, aligned to `ALIGN`; `allocate` for the first, `grow` after, which may move
@@ -647,14 +650,19 @@ The region zeroes the bytes of its storage itself, as it uses them, so a storage
 anything, initialized or not, and needs no length of its own: `cap`, a fact of the region, is the
 zeroed end. Zeroing costs the bytes used, never the size of the storage: a large slice is not
 zeroed when a region takes it, `reserve` writes nothing, and loading copies the image and zeroes
-nothing.
+nothing. A storage that holds the bytes a growth needs is not asked for more (`Bump::have`), so
+a region does not move its bytes within what `reserve` made room for
+(`reserve_keeps_the_bytes_where_they_are`, Miri).
 
 The region holds a `Bump<S>` (`flat.rs`), its facts without the type of its root: `me` (I8),
 `len`, `cap` (`[len, cap)` zero), `max` (the limit, given at creation: `limit::<T>()`, or the
 source's for `clone`),
 `loaded` (the end of the loaded image), `init`, and the storage. Handles reach the `Bump`, and
 the bytes through `S::bytes`. `Bump` is `Send`/`Sync` as its storage is, by an explicit impl; a
-region is `Send`, `Sync`, `Unpin` as its storage is (`Buf<Global>` is all three).
+region is `Send`, `Sync`, `Unpin` as its storage is (`Buf<Global>` is all three). `me` is a
+`*const Bump<S>`, and a handle holds `S` by value in its `PhantomData`, so a region and a
+handle are covariant in the storage, as a region held its allocator by value: a region over a
+`&'a mut [..]` passes for one over a shorter borrow (`tests/compile-pass/baseline.rs`).
 
 - Allocating below `cap` is the hot path and calls nothing. Past it, the cold `Bump::extend`
   zeroes the next part, doubling (`max(end, 2 * cap, 64)`, at most `max` and the bytes of the

@@ -80,7 +80,7 @@ pub struct Bump<S> {
   /// The address of this `Bump`, written by `Bump::bind` where the region is, before every
   /// edit. Every access of an edit goes through it, so that all of them have the provenance of the
   /// borrow of the region; a handle, whose address is the `Bump`, reads it first.
-  pub(crate) me: *mut Bump<S>,
+  pub(crate) me: *const Bump<S>,
   /// Bytes in use.
   len: usize,
   /// Bytes in use or zero.
@@ -108,7 +108,7 @@ impl<S: Storage> Bump<S> {
   /// No bytes in use in `storage`, for a region of at most `max` bytes, a multiple of [`ALIGN`]
   /// that every distance fits.
   pub(crate) const fn new(storage: S, max: usize) -> Self {
-    Self { me: ptr::null_mut(), len: 0, cap: 0, max, loaded: 0, init: true, storage }
+    Self { me: ptr::null(), len: 0, cap: 0, max, loaded: 0, init: true, storage }
   }
 
   /// A region of at most `max` bytes in `storage` holding a copy of the `len` bytes at `src`, its
@@ -129,8 +129,9 @@ impl<S: Storage> Bump<S> {
 
   /// Writes `me` where the `Bump` is now, and returns it.
   pub(crate) const fn bind(&mut self) -> *mut Self {
-    self.me = &raw mut *self;
-    self.me
+    let me = &raw mut *self;
+    self.me = me;
+    me
   }
 
   /// Bytes in use.
@@ -144,13 +145,13 @@ impl<S: Storage> Bump<S> {
   /// `this` points to a live `Bump`.
   pub(crate) unsafe fn ptr(this: *mut Self) -> *mut u8 {
     // SAFETY: per the caller.
-    unsafe { S::bytes(&raw mut (*this).storage).cast().as_ptr() }
+    unsafe { S::bytes(&raw const (*this).storage).cast().as_ptr() }
   }
 
   /// Byte 0, for reading.
   pub(crate) fn base(&self) -> *const u8 {
     // SAFETY: the storage is live; the bytes are only read.
-    unsafe { S::bytes(ptr::from_ref(&self.storage).cast_mut()).cast().as_ptr() }
+    unsafe { S::bytes(&self.storage).cast().as_ptr() }
   }
 
   /// `size` zeroed bytes (bytes past `len` are never written) whose byte `inset` is aligned to
@@ -174,7 +175,7 @@ impl<S: Storage> Bump<S> {
     let want = end.max(self.cap.saturating_mul(2)).max(64);
     self.grow(end, want);
     // SAFETY: as for `base`.
-    let room = unsafe { S::bytes(ptr::from_ref(&self.storage).cast_mut()).len() };
+    let room = unsafe { S::bytes(&self.storage).len() };
     let to = want.min(self.max).min(room);
     // SAFETY: `cap <= to`, within the bytes of the storage, reached through `self`.
     unsafe { Self::ptr(&raw mut *self).add(self.cap).write_bytes(0, to - self.cap) };
@@ -196,14 +197,17 @@ impl<S: Storage> Bump<S> {
   fn have(&mut self, end: usize, want: usize) -> bool {
     // Not `clamp`: a limit below 64 (an `Offset` of the user's) is not a reason to panic.
     let want = want.min(self.max);
-    self.storage.grow(want) || (end < want && self.storage.grow(end))
+    // SAFETY: as for `base`.
+    let room = unsafe { S::bytes(&self.storage).len() };
+    // A storage that holds `end` bytes is not asked for more: `reserve` made them room.
+    end <= room || self.storage.grow(want) || (end < want && self.storage.grow(end))
   }
 }
 
 impl<S: Storage + Clone> Clone for Bump<S> {
   fn clone(&self) -> Self {
     let Self { len, cap, max, loaded, init, .. } = *self;
-    Self { me: ptr::null_mut(), len, cap, max, loaded, init, storage: self.storage.clone() }
+    Self { me: ptr::null(), len, cap, max, loaded, init, storage: self.storage.clone() }
   }
 }
 

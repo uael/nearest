@@ -1,6 +1,7 @@
 use core::{
   alloc::{Allocator, Layout},
   mem::MaybeUninit,
+  num::NonZero,
   ptr::{self, NonNull},
 };
 
@@ -42,11 +43,13 @@ use crate::flat::ALIGN;
 ///
 /// # Safety
 ///
-/// [`bytes`](Self::bytes) returns the bytes of the storage at `this`: at most `isize::MAX` of
-/// them, byte 0 aligned to 8, valid for reads, and for writes where `this` is. They are this
-/// storage value's alone: no other value, a clone or a copy of it included, reaches them while it
-/// holds them. They keep their address and their content until the storage grows, moves or is
-/// dropped, and nothing but a pointer from `bytes` reaches them meanwhile.
+/// [`bytes`](Self::bytes) only reads `*this`, which may come from a shared reference, and returns
+/// the bytes of the storage there: at most `isize::MAX` of them, byte 0 aligned to 8 (also when
+/// there are none), valid for reads, and for writes where `this` is. They are this storage value's
+/// alone: no other value, a clone or a copy of it included, reaches them while it holds them, and
+/// a clone holds a copy of them, as many with the same content. They keep their address and their
+/// content until the storage grows, moves or is dropped, and nothing but a pointer from `bytes`
+/// reaches them meanwhile.
 ///
 /// [`grow`](Self::grow) returns whether the storage holds at least `len` bytes once it returns. It
 /// changes nothing if the storage holds them already, or if it returns `false`; otherwise it may
@@ -56,13 +59,13 @@ pub unsafe trait Storage {
   ///
   /// # Safety
   /// `this` points to a live storage.
-  unsafe fn bytes(this: *mut Self) -> NonNull<[u8]>;
+  unsafe fn bytes(this: *const Self) -> NonNull<[u8]>;
 
   /// Makes at least `len` bytes: whether the storage holds them. By default, a storage does not
   /// grow.
   fn grow(&mut self, len: usize) -> bool {
     // SAFETY: `self` is a live storage.
-    unsafe { Self::bytes(ptr::from_mut(self)) }.len() >= len
+    unsafe { Self::bytes(self) }.len() >= len
   }
 }
 
@@ -108,7 +111,9 @@ impl<A: Allocator> Buf<A> {
   /// A storage with no block yet, which `alloc` gives when the region needs it.
   #[must_use]
   pub const fn new(alloc: A) -> Self {
-    Self { block: NonNull::slice_from_raw_parts(NonNull::dangling(), 0), alloc }
+    // No byte, at an address aligned to `ALIGN`, as byte 0 of a storage is.
+    let none = NonNull::without_provenance(NonZero::<usize>::MIN.saturating_add(ALIGN - 1));
+    Self { block: NonNull::slice_from_raw_parts(none, 0), alloc }
   }
 }
 
@@ -122,7 +127,7 @@ impl<A: Allocator + Default> Default for Buf<A> {
 // `ALIGN`, 8, and the storage's alone: a clone has a block of its own. `grow` asks for a larger
 // block only, keeping its bytes, and moves it only when it returns `true`.
 unsafe impl<A: Allocator> Storage for Buf<A> {
-  unsafe fn bytes(this: *mut Self) -> NonNull<[u8]> {
+  unsafe fn bytes(this: *const Self) -> NonNull<[u8]> {
     // SAFETY: per the caller.
     unsafe { (*this).block }
   }
@@ -188,21 +193,23 @@ const fn aligned_element<U>() {
 // `MaybeUninit` holds any bytes. They are where the array is, and reached through `this`; a copy
 // is another array. It does not grow.
 unsafe impl<U, const N: usize> Storage for [MaybeUninit<U>; N] {
-  unsafe fn bytes(this: *mut Self) -> NonNull<[u8]> {
+  unsafe fn bytes(this: *const Self) -> NonNull<[u8]> {
     aligned_element::<U>();
     // SAFETY: per the caller, `this` is not null.
-    unsafe { NonNull::slice_from_raw_parts(NonNull::new_unchecked(this.cast()), size_of::<Self>()) }
+    let start = unsafe { NonNull::new_unchecked(this.cast_mut().cast()) };
+    NonNull::slice_from_raw_parts(start, size_of::<Self>())
   }
 }
 
 // SAFETY: as for an array, for the slice that the reference borrows uniquely, whose bytes are
 // reached through it.
 unsafe impl<U> Storage for &mut [MaybeUninit<U>] {
-  unsafe fn bytes(this: *mut Self) -> NonNull<[u8]> {
+  unsafe fn bytes(this: *const Self) -> NonNull<[u8]> {
     aligned_element::<U>();
-    // SAFETY: per the caller, `this` holds a reference, so not null.
+    // SAFETY: per the caller, `this` holds a reference, so not null; the slice is reached through
+    // that reference, which borrows it mutably.
     unsafe {
-      let slice = &raw mut **this;
+      let slice = (&raw const **this).cast_mut();
       NonNull::slice_from_raw_parts(
         NonNull::new_unchecked(slice.cast()),
         slice.len() * size_of::<U>(),

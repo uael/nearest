@@ -13,6 +13,13 @@ struct A { x: u64 }
 #[flat]
 struct S { maybe: Option<Near<u32>> }
 
+/// A region is covariant in its storage: one over a longer borrow passes for one over a shorter.
+fn shorter<'a: 'b, 'b>(
+  r: Region<Block, &'a mut [core::mem::MaybeUninit<u64>]>,
+) -> Region<Block, &'b mut [core::mem::MaybeUninit<u64>]> {
+  r
+}
+
 fn take(_: &mut Edit<Expr>) {}
 fn first<'a, 'e>(e: &'a mut Edit<'e, Expr>) -> &'a mut Edit<'e, Expr> {
   e
@@ -58,6 +65,6 @@ fn main() {
   let mut bytes = [core::mem::MaybeUninit::<u64>::uninit(); 32];
   let mut fixed = Region::new_in(Block::new(0, (), None), &mut bytes[..]);
   fixed.edit().insts().push(Inst::new(1, ()));
-  let moved = fixed;
+  let moved = shorter(fixed);
   let _ = moved.insts.len();
 }

@@ -1,4 +1,6 @@
-use core::{fmt, mem::MaybeUninit};
+use core::fmt;
+#[cfg(not(feature = "alloc"))]
+use core::mem::MaybeUninit;
 
 use crate::{
   Flat, Storage,
@@ -79,8 +81,17 @@ impl core::error::Error for Error {}
 /// `enum Expr { Lit(i64), Add(Near<Expr>, Near<Expr>) }`, a sum whose left operand is a sum, 70
 /// deep, each with a right operand that is a sum 3 deep, stops so.
 pub const fn view<T: Flat>(bytes: &[u8]) -> Result<&T, Error> {
-  view_in::<T, [MaybeUninit<Word>; 0]>(bytes)
+  view_in::<T, Probe>(bytes)
 }
+
+/// The storage in which `view` instantiates the stores of its type: with `alloc`, the default,
+/// which a region of the type instantiates anyway.
+#[cfg(feature = "alloc")]
+type Probe = crate::Buf<alloc::alloc::Global>;
+/// The storage in which `view` instantiates the stores of its type: an empty array, which runs
+/// nothing.
+#[cfg(not(feature = "alloc"))]
+type Probe = [MaybeUninit<Word>; 0];
 
 /// [`view`], which instantiates the stores of `T` in the storage `S`: a region in `S` instantiates
 /// them anyway, so a loader of such a region adds none.
@@ -134,5 +145,6 @@ pub const unsafe fn view_unchecked<T: Flat>(bytes: &[u8]) -> &T {
 }
 
 /// An element of a storage for the instantiation of `view`: aligned to 8 on every target.
+#[cfg(not(feature = "alloc"))]
 #[repr(align(8))]
 struct Word;

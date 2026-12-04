@@ -18,12 +18,12 @@ use crate::{
 /// region's `Bump` and whose length is the position of a `T` in it. It never holds an address
 /// inside the bytes, so it stays valid when they grow. `'e` is the edit, `S` the storage.
 ///
-/// It is neither `Send` nor `Sync` (the `*mut S`), and so is every handle: an edit stays on one
+/// It is neither `Send` nor `Sync` (the `*mut ()`), and so is every handle: an edit stays on one
 /// thread. An [`Old`] reads its region without borrowing a handle, so a handle on another thread
 /// could grow the bytes under it.
 #[doc(hidden)]
 #[repr(transparent)]
-pub struct Raw<'e, T, S>(PhantomData<(&'e mut (), T, *mut S)>, [()]);
+pub struct Raw<'e, T, S>(PhantomData<(&'e mut (), T, *mut (), S)>, [()]);
 
 impl<'e, T, S> Raw<'e, T, S> {
   /// The handle of the `T` at `at`.
@@ -57,7 +57,7 @@ impl<'e, T, S> Raw<'e, T, S> {
   const fn buf(&self) -> *mut Bump<S> {
     let buf: *const Bump<S> = ptr::from_ref(self).cast();
     // SAFETY: a handle's address is the `Bump` of a region being edited.
-    unsafe { (*buf).me }
+    unsafe { (*buf).me.cast_mut() }
   }
 }
 
