@@ -13,7 +13,7 @@ use crate::{
 /// ```
 /// use core::mem::MaybeUninit;
 ///
-/// use nearest::{Error, Near, Region, flat, puns};
+/// use nearest::{Error, Near, Region, Word, flat, puns};
 ///
 /// #[flat]
 /// struct Msg { id: u8, body: Near<str> }
@@ -23,7 +23,7 @@ use crate::{
 /// let cut = Region::<Msg>::from_bytes(&bytes[..bytes.len() - 1]);
 /// // The text, cut short: refused at its pointer, after the byte of `id`.
 /// assert_eq!(cut.err(), Some(Error::Invalid(puns::Error::Validity { at: 4 })));
-/// let mut small = [MaybeUninit::<u64>::uninit(); 1];
+/// let mut small = [MaybeUninit::<Word>::uninit(); 1];
 /// let full = Region::<Msg, _>::from_bytes_in(bytes, &mut small[..]);
 /// assert_eq!(full.err(), Some(Error::Alloc)); // a valid image, larger than 8 bytes
 /// assert_eq!(Error::Alloc.to_string(), "the storage did not give the bytes of the region");
@@ -91,7 +91,7 @@ type Probe = crate::Buf<alloc::alloc::Global>;
 /// The storage in which `view` instantiates the stores of its type: an empty array, which runs
 /// nothing.
 #[cfg(not(feature = "alloc"))]
-type Probe = [MaybeUninit<Word>; 0];
+type Probe = [MaybeUninit<crate::Word>; 0];
 
 /// [`view`], which instantiates the stores of `T` in the storage `S`: a region in `S` instantiates
 /// them anyway, so a loader of such a region adds none.
@@ -143,8 +143,3 @@ pub const unsafe fn view_unchecked<T: Flat>(bytes: &[u8]) -> &T {
   // pointees.
   unsafe { &*bytes.as_ptr().cast::<T>() }
 }
-
-/// An element of a storage for the instantiation of `view`: aligned to 8 on every target.
-#[cfg(not(feature = "alloc"))]
-#[repr(align(8))]
-struct Word;

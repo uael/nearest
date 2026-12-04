@@ -335,24 +335,20 @@
 //!
 //! A region keeps its bytes in a [`Storage`], aligned to 8 bytes on every target: `Region<T>` is
 //! `Region<T, Buf<Global>>`, a block of the global allocator, and [`Region::reserve`] makes room
-//! up front. [`Buf`] takes any other allocator. An array of `MaybeUninit<U>`, for a `U` aligned to
-//! 8 bytes, keeps the bytes in the region itself, and a slice of them in a buffer of your own, on
-//! the stack or static, with no heap; growing past it panics, as growing past what the pointers
+//! up front. [`Buf`] takes any other allocator. An array of `MaybeUninit<Word>` ([`Word`]: eight
+//! bytes aligned to 8) keeps the bytes in the region itself, and a slice of them in a buffer of
+//! your own, on the stack or static, with no heap; growing past it panics, as growing past what the pointers
 //! reach does. A region in any storage is built with [`Region::new_in`], and loaded with
 //! [`Region::from_bytes_in`]; everything else is the same.
 //!
 //! ```
 //! use core::mem::MaybeUninit;
 //!
-//! use nearest::{Near, Region, flat};
+//! use nearest::{Near, Region, Word, flat};
 //!
 //! #[flat]
 //! #[derive(Debug, PartialEq)]
 //! struct Block { id: u32, insts: Near<[u8]> }
-//!
-//! #[repr(C, align(8))]
-//! #[derive(Clone, Copy)]
-//! struct Word([u8; 8]);
 //!
 //! let mut r = Region::new_in(Block::new(0, [1, 2]), [MaybeUninit::<Word>::uninit(); 32]);
 //! r.edit().insts().push(3);
@@ -498,7 +494,7 @@ pub use nearest_derive::flat;
 /// version that `nearest` uses.
 pub use puns;
 pub use region::Region;
-pub use storage::{Buf, Storage};
+pub use storage::{Buf, Storage, Word};
 
 /// The handle of a place holding a `T` in a region of the storage `S`, during the edit `'e`:
 /// `&mut Edit<'e, T>` (of a region in the default storage) is what

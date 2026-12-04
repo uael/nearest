@@ -46,9 +46,11 @@ bytes of a region the same on every machine.
 - `Region<T, S: Storage = Buf<Global>>`: `new`, `from_bytes` (`Buf<Global>`); `new_in`, `from_bytes_in`,
   `edit`, `reserve`, `as_bytes`, `byte_len`; `unsafe` `from_bytes_unchecked_in`.
 - Functions `const fn view::<T>(bytes)`; `unsafe` `view_unchecked::<T>(bytes)`.
-- `unsafe trait Storage`: `unsafe fn bytes(this: *mut Self) -> NonNull<[u8]>`, `fn grow(&mut self,
-  len: usize) -> bool`; the memory of a region (see Storage). Implemented by `Buf<A: Allocator>`
-  (`new(alloc)`, `Default`), `[MaybeUninit<U>; N]` and `&mut [MaybeUninit<U>]`.
+- `unsafe trait Storage`: `unsafe fn bytes(this: *const Self) -> NonNull<[u8]>`, `fn grow(&mut
+  self, len: usize) -> bool` (provided); the memory of a region (see Storage). Implemented by
+  `Buf<A: Allocator>` (`new(alloc)`, `Default`), `[MaybeUninit<Word>; N]` and
+  `&mut [MaybeUninit<Word>]`.
+- `Word`: eight bytes aligned to 8, without padding, the element of an array or a slice storage.
 - `trait Handle<'e, T: Flat, S: Storage + 'e = Buf<Global>>`: `set`, `replace`, `update`, implemented by every handle (each also
   has them as its own methods): the bound of `Flat::Edit`, for code generic over the stored type.
 - Handles, each with the storage `S` of its region last (`Buf<Global>` by default, with `alloc`):
@@ -61,7 +63,7 @@ bytes of a region the same on every machine.
 - `Old<'e, T, S>`: no methods; a value that left its place, which can only be written somewhere.
 - `enum Error`: `Invalid(puns::Error)`, `Alloc`; the error of every loader.
 
-Trait impls: `Region`: `Deref`, `Clone` (`A: Clone`), `Debug`, `Display`, `PartialEq`, `Eq`;
+Trait impls: `Region`: `Deref`, `Clone` (`S: Clone`), `Debug`, `Display`, `PartialEq`, `Eq`;
 with `serde`, `Serialize` and `Deserialize` (`S: Default`). Its storage is dropped with it.
 `Buf`: `Storage`, `Default`, `Clone` (`A: Clone`: a copy of the block), `Drop` (gives the block
 back), `Send`/`Sync` as `A`.
@@ -351,12 +353,13 @@ Only what cannot be known before:
   A handle is a reference to a zero-sized place, which has no write permission of its own and no
   tag shared with the rest of the edit: it reads `me` through its own reference, then every access of the edit (handles, `Sink`, `Old`) goes through
   that pointer, each access a reborrow that ends with the statement, and the bytes of the storage
-  through `Storage::bytes` of it. So no access invalidates a pointer kept by another part of the
-  edit (Tree Borrows). `me` is only read during an edit, which borrows the region, so the region
+  through `Storage::bytes` of it, so with the write permission of the region's `&mut` also from
+  the `&self` methods of a handle, and for an array, whose bytes have no provenance but the
+  region's. So no access invalidates a pointer kept by another part of the edit (Tree Borrows). `me` is only read during an edit, which borrows the region, so the region
   does not move while it is used: a move between two edits, with the bytes of an array storage
   too, finds `me` written again by the next. Never keep a `&mut Bump`/`&Bump` across a call that
   touches the bytes; allocate before taking references into them.
-- **I9 — an edit stays on one thread.** `Raw` holds a `PhantomData<*mut S>` and `Old` a
+- **I9 — an edit stays on one thread.** `Raw` holds a `PhantomData<(&'e mut (), T, *mut (), S)>` and `Old` a
   `*mut Bump<S>`: neither is `Send` or `Sync`. An `Old` reads its region without borrowing a handle
   (when copied into another region), so a handle on another thread could grow the buffer under
   it. References from a handle (`&T`, `&mut` plain data) and the `Region` are `Send`/`Sync` as
@@ -389,7 +392,7 @@ Miri: assertions carry it. The assumptions, and what holds each:
 
 | Assumption (where) | Held by |
 |---|---|
-| A region is aligned to 8, on every target, and so is every position that a type needs: `ALIGN = 8` (`flat.rs`; `Region::deref`, `Raw::get`/`place`, `relocate`, `plain_edit`, `set`'s `Restore`, `insert`, `swap`, `retain`, `Old::emit`, `ListEdit::deref_mut`, `Near::deref`/`list`/`as_pin_mut`/`iter_pin_mut`, `view_unchecked`) | the contract of `Storage`: `Buf` allocates with `Layout` of alignment `ALIGN` (`storage::layout`), an array or a slice of `MaybeUninit<U>` asserts `align_of::<U>() >= ALIGN` in a `const` (`aligned_element`); `fits` refuses a type more aligned (`aligned`, unit test on each Miri target; trybuild for 16); `a_region_is_aligned_to_8` with a type aligned to 8, in every storage of the tests, Miri on `i686` |
+| A region is aligned to 8, on every target, and so is every position that a type needs: `ALIGN = 8` (`flat.rs`; `Region::deref`, `Raw::get`/`place`, `relocate`, `plain_edit`, `set`'s `Restore`, `insert`, `swap`, `retain`, `Old::emit`, `ListEdit::deref_mut`, `Near::deref`/`list`/`as_pin_mut`/`iter_pin_mut`, `view_unchecked`) | the contract of `Storage`: `Buf` allocates with `Layout` of alignment `ALIGN` (`storage::layout`), an array or a slice is of `MaybeUninit<Word>`, and `Word` is aligned to `ALIGN` (a `const` assertion in `storage.rs`); `fits` refuses a type more aligned (`aligned`, unit test on each Miri target; trybuild for 16); `a_region_is_aligned_to_8` with a type aligned to 8, in every storage of the tests, Miri on `i686` |
 | An offset is 2, 4 or 8 bytes, so its block needs at most `ALIGN` (`List::new`, `list`) | `near::offset` (`const`) |
 | The integer of an offset fits `isize` (`aim`, `read_len`, and the address that `Near::pointee` computes) | Valid offsets: the loaders refuse an `O` that leads out of the bytes or counts past them, so past `LIMIT`, for every `Offset`; `integers_wider_than_isize_are_invalid` (Miri on `i686`), `offsets_that_from_isize_does_not_make_are_invalid` (every target); 16 bits: the same code, not run |
 | A region is at most `isize::MAX` bytes, so a distance fits `isize` (`distance`, `wrapping_offset`) | `limit` caps at `isize::MAX & !7`, from `isize::MAX` of the target |
@@ -626,10 +629,11 @@ values without pointers, several places are borrowed together through `Pin`:
 
 `Region<T, S: Storage>` keeps its bytes in its storage. `Storage` is the least that a region asks
 of memory: `bytes(this)`, which only reads `*this` (`Deref` passes a pointer from `&self`), the
-bytes (a `NonNull<[u8]>`) aligned to `ALIGN` (8), also when there are none (an empty `Buf` is at
-address 8), of any content, valid for writes where `this` is, and the storage value's alone, a
-clone holding a copy of them; and `grow(len)`, whether the storage holds `len` bytes once it
-returns, changing nothing if it held them, keeping the bytes there were otherwise. `grow` is safe,
+bytes (a `NonNull<[u8]>`) aligned to `ALIGN` (8) if there are any, of any content, valid for
+writes if `this` allows writes, the storage value's alone, and kept, every byte, while it lives,
+grows or moves, a clone holding a copy of them; and `grow(len)`, whether the storage holds `len`
+bytes once it returns, changing nothing if it held them, if it fails or if it unwinds, keeping the
+bytes there were otherwise. `grow` is safe,
 so `Buf::grow` refuses a length that no `Layout` has, and does nothing for one that it holds
 (`a_storage_grows_only_to_more_bytes`, Miri). Its default is a storage that does not grow.
 `bytes` takes a raw pointer, not a reference, so that a storage that holds its bytes inline gives
@@ -641,10 +645,13 @@ read-only. The contract is the trait's `# Safety`. `Region::clone` takes the byt
   layout `layout(size)`, aligned to `ALIGN`; `allocate` for the first, `grow` after, which may move
   it; used up to the size asked, the layout given back on drop. `Buf<Global>` is the default (`alloc`); `new` is
   `new_in(value, Buf::new(Global))`, `from_bytes` is `from_bytes_in(bytes, Buf::new(Global))`.
-- `[MaybeUninit<U>; N]`: the bytes are in the region, and move with it; `&mut [MaybeUninit<U>]`:
-  the bytes of a buffer of the caller's, with no heap. `MaybeUninit` holds any bytes, and `U`
-  aligned to 8 (a `const` assertion: `u64` on 64-bit targets, or a `#[repr(align(8))]` type)
-  aligns them. They do not grow.
+- `[MaybeUninit<Word>; N]`: the bytes are in the region, and move with it;
+  `&mut [MaybeUninit<Word>]`: the bytes of a buffer of the caller's, with no heap. `MaybeUninit`
+  holds any bytes, and `Word` aligns them. Only `Word`: a move or a copy of a `MaybeUninit<U>`
+  keeps the bytes of `U` that are not padding, and only those, so an element with padding would
+  lose bytes of the region when it moves or is cloned; `Word` has none
+  (`tests/compile-fail/storage_of_a_padded_element.rs`). They do not grow. Each length of an
+  array is a type, for which the code of a region is compiled again; a slice is one type.
 
 The region zeroes the bytes of its storage itself, as it uses them, so a storage may hold
 anything, initialized or not, and needs no length of its own: `cap`, a fact of the region, is the
@@ -660,9 +667,10 @@ source's for `clone`),
 `loaded` (the end of the loaded image), `init`, and the storage. Handles reach the `Bump`, and
 the bytes through `S::bytes`. `Bump` is `Send`/`Sync` as its storage is, by an explicit impl; a
 region is `Send`, `Sync`, `Unpin` as its storage is (`Buf<Global>` is all three). `me` is a
-`*const Bump<S>`, and a handle holds `S` by value in its `PhantomData`, so a region and a
-handle are covariant in the storage, as a region held its allocator by value: a region over a
-`&'a mut [..]` passes for one over a shorter borrow (`tests/compile-pass/baseline.rs`).
+`*const Bump<S>`, so a region is covariant in its storage, as it was in its allocator, which it
+held by value: a region over a `&'a mut [..]` passes for one over a shorter borrow
+(`tests/compile-pass/baseline.rs`). A handle is behind a `&mut` and an `Old` holds a
+`*mut Bump<S>`: both are invariant in it.
 
 - Allocating below `cap` is the hot path and calls nothing. Past it, the cold `Bump::extend`
   zeroes the next part, doubling (`max(end, 2 * cap, 64)`, at most `max` and the bytes of the
@@ -739,7 +747,8 @@ pub const unsafe fn view_unchecked<T: Flat>(bytes: &[u8]) -> &T
 Checking is `puns::from_head::<T>`, after `fits::<T>()` and a function pointer to `Flat::store`
 of `T`, so that a load refuses at compile time, at every depth, the types that a build refuses
 (`fits_behind`): `view_in::<T, S>`, in the storage of the region for the loaders, whose stores the
-region instantiates anyway, and in an empty array for `view`. Each value is checked as its layout says: its scalars (`bool`, `char`,
+region instantiates anyway, and for `view` in `Buf<Global>`, the default, or without `alloc` in an
+empty array. Each value is checked as its layout says: its scalars (`bool`, `char`,
 `NonZero`, the numbers of given values of `puns::num`), the tag of an enum then the fields of its
 variant, its rules (`valid(..)` of a field, `assert(..)` of the type), each `Near` (an offset of
 zero bytes is not one, and is `None` for an `Option<Near>`), UTF-8 and `len <= cap` (the rule of
@@ -778,8 +787,8 @@ loaders of 0.8.1 accepted, whose results were those of 0.7.
 Files of `src/`:
 
 - `lib.rs`: crate docs, exports, `Edit<'e, T, S>`, `__private`.
-- `storage.rs`: `Storage`, `Buf` (`layout`, `Drop`, `Clone`), its impls for arrays and slices
-  (`aligned_element`).
+- `storage.rs`: `Storage`, `Buf` (`layout`, `Drop`, `Clone`), `Word`, the impls for arrays and
+  slices of it.
 - `flat.rs`: `ALIGN` (see Layout), `limit`, `aligned`, `fits`, `fits_behind`, `Bump` (`new`,
   `copy_of`, `bind`, `ptr`, `base`, `alloc`, `extend`, `grow`, `have`, `Clone`), `Sink` (`link`,
   `write_len`), `aim`, `Flat` and `Emit` with their impls (`data!` for numbers; `mod num`: the

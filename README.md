@@ -88,7 +88,7 @@ if let ExprMut::Neg(x) = e.as_mut() && let ExprMut::Add(args) = x.as_mut() {
 | `#[flat]` | makes a struct or enum storable; generates constructors and the handle |
 | `Region<T, S = Buf<Global>>` | the value and its pointees in the bytes of a storage: `new`, `new_in`, `edit`, `reserve`, `as_bytes`, `from_bytes`, `from_bytes_in`, `byte_len`; `unsafe` `from_bytes_unchecked_in` |
 | `view` | a `const` function: the value at the start of a slice, checked and read in place; `unsafe` `view_unchecked` |
-| `Storage` | the bytes of a region (an `unsafe` trait): `Buf<A>`, a block of an allocator; an array or a slice of `MaybeUninit<U>`, `U` aligned to 8 |
+| `Storage` | the bytes of a region (an `unsafe` trait): `Buf<A>`, a block of an allocator; an array or a slice of `MaybeUninit<Word>` |
 | `Near<T, O = i32>` | the pointer; builders `Near::new(e)` and `Near::from_iter(iter)`; `as_pin_mut`, `iter_pin_mut` in a pinned view |
 | `Offset` | the integer a `Near` keeps its distance in: `i16`, `i32`, `i64`, `i32le`.. of `puns::num`, or a type of yours (an `unsafe` trait) |
 | `puns` | the crate [`puns`](https://docs.rs/puns), re-exported: its layouts check the values of a region; `num` has numbers of a fixed byte order |
@@ -236,16 +236,12 @@ and `i64`, or as their names say for the offsets of `puns::num`.
 
 A region keeps its bytes in a `Storage`, aligned to 8 bytes on every target. `Region<T>` is in a
 block of the global allocator, `Buf<Global>`, where it grows as needed (`reserve` makes room up
-front); `Buf` takes any other `Allocator`. An array of `MaybeUninit<U>`, for a `U` aligned to 8,
+front); `Buf` takes any other `Allocator`. An array of `MaybeUninit<Word>`, eight bytes aligned to 8,
 keeps the bytes in the region itself, which moves them with it, and a slice of them in a buffer of
 yours, with no heap; growing past it panics (`from_bytes_in` returns an error). A region in any
 storage is built with `new_in`, or loaded with `from_bytes_in`; everything else is the same.
 
 ```rust
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct Word([u8; 8]);
-
 let mut r = Region::new_in(Block::new(0, (), None), [MaybeUninit::<Word>::uninit(); 32]);
 r.edit().insts().push(Inst::new(1, ()));
 let moved = r;                                       // its bytes move with it

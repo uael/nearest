@@ -3,12 +3,7 @@
 
 use core::{mem::MaybeUninit, pin::Pin};
 
-use nearest::{Error, Near, Region, flat};
-
-/// An element of a storage of bytes of your own: aligned to 8 on every target.
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct Word([u8; 8]);
+use nearest::{Error, Near, Region, Word, flat};
 
 /// `n` bytes of any content, as words.
 fn words(n: usize) -> Vec<MaybeUninit<Word>> {

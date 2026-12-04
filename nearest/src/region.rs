@@ -97,14 +97,10 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// ```
   /// use core::mem::MaybeUninit;
   ///
-  /// use nearest::{Near, Region, flat};
+  /// use nearest::{Near, Region, Word, flat};
   ///
   /// #[flat]
   /// struct Msg { id: u8, body: Near<str> }
-  ///
-  /// #[repr(C, align(8))]
-  /// #[derive(Clone, Copy)]
-  /// struct Word([u8; 8]);
   ///
   /// // 64 bytes in the region, on the stack.
   /// let mut r = Region::new_in(Msg::new(1, "hi"), [MaybeUninit::<Word>::uninit(); 8]);
@@ -303,7 +299,9 @@ impl<T, S: Storage> Deref for Region<T, S> {
   }
 }
 
-/// A copy of the storage, with its bytes.
+/// A copy of the storage, with its bytes: for a [`Buf`](crate::Buf), all of its block, which may
+/// be twice the bytes in use, or what [`reserve`](Region::reserve) made room for.
+/// `Region::new_in(&*r, storage)` is a copy of what is reachable only.
 impl<T, S: Storage + Clone> Clone for Region<T, S> {
   fn clone(&self) -> Self {
     Self { bump: self.bump.clone(), _t: PhantomData }
@@ -425,5 +423,5 @@ const _: () = {
   send_sync_unpin::<Region<u64>>();
   #[cfg(feature = "alloc")]
   send_sync_unpin::<Region<crate::Near<[u64]>>>();
-  send_unpin::<Region<crate::Near<[u64]>, &'static mut [core::mem::MaybeUninit<u64>]>>();
+  send_unpin::<Region<crate::Near<[u64]>, &'static mut [core::mem::MaybeUninit<crate::Word>]>>();
 };

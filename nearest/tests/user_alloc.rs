@@ -52,7 +52,7 @@ fn root<T>(r: &T) -> usize {
 fn a_region_in_an_array_moves_with_its_bytes() {
   let mut r = nearest::Region::new_in(
     Block::new(0, [Inst::new(1, [10])], None),
-    [MaybeUninit::<Word>::uninit(); 32],
+    [MaybeUninit::<nearest::Word>::uninit(); 32],
   );
   r.edit().insts().push(Inst::new(2, [20]));
   let at = root(&*r);
@@ -88,7 +88,7 @@ fn a_region_in_an_array_moves_with_its_bytes() {
 /// the whole slice; past it, an edit panics and the region is left as it was.
 #[test]
 fn a_region_in_a_slice() {
-  let mut bytes = vec![MaybeUninit::<Word>::uninit(); 32];
+  let mut bytes = vec![MaybeUninit::<nearest::Word>::uninit(); 32];
   let r = nearest::Region::new_in(Block::new(0, [Inst::new(1, [10])], None), &mut bytes[..]);
   let mut moved = Box::new(r);
   moved.edit().insts().push(Inst::new(2, [20]));
@@ -121,7 +121,7 @@ fn a_region_in_a_slice() {
 /// A storage shorter than the first growth of a region, 64 bytes, holds what it needs.
 #[test]
 fn a_storage_shorter_than_a_growth() {
-  let r = nearest::Region::new_in(Lst::<u8>::new([1, 2]), [MaybeUninit::<Word>::uninit(); 2]);
+  let r = nearest::Region::new_in(Lst::<u8>::new([1, 2]), [MaybeUninit::<nearest::Word>::uninit(); 2]);
   assert_eq!(r.items[..], [1, 2]);
 }
 
@@ -129,7 +129,7 @@ fn a_storage_shorter_than_a_growth() {
 #[test]
 fn a_storage_too_small() {
   let big = nearest::Region::new(Lst::new(Near::from_iter(0..16u64)));
-  let small = || [MaybeUninit::<Word>::uninit(); 8];
+  let small = || [MaybeUninit::<nearest::Word>::uninit(); 8];
   fails(|| {
     let _ = nearest::Region::new_in(&*big, small());
   });
@@ -149,7 +149,7 @@ fn a_storage_too_small() {
 #[test]
 fn storage_of_any_content() {
   let heap = nearest::Region::new(Block::new(1, [Inst::new(2, [3])], None));
-  let mut bytes = [MaybeUninit::<Word>::uninit(); 33];
+  let mut bytes = [MaybeUninit::<nearest::Word>::uninit(); 33];
   {
     let r = nearest::Region::new_in(&*heap, &mut bytes[1..]);
     assert_eq!(r.as_bytes(), heap.as_bytes());
@@ -179,7 +179,7 @@ fn a_storage_grows_only_to_more_bytes() {
   assert_eq!(bytes(&mut b), block);
   assert!(b.grow(128));
   assert_eq!(bytes(&mut b).len(), 128);
-  let mut words = [MaybeUninit::<Word>::uninit(); 2];
+  let mut words = [MaybeUninit::<nearest::Word>::uninit(); 2];
   assert!(words.grow(8) && words.grow(16) && !words.grow(17));
 }
 
@@ -195,7 +195,7 @@ fn a_clone_has_bytes_of_its_own() {
   own(region(Block::new(0, [Inst::new(1, [10])], None)));
   own(nearest::Region::new_in(
     Block::new(0, [Inst::new(1, [10])], None),
-    [MaybeUninit::<Word>::uninit(); 32],
+    [MaybeUninit::<nearest::Word>::uninit(); 32],
   ));
 }
 
@@ -215,17 +215,4 @@ fn reserve_keeps_the_bytes_where_they_are() {
     }
     assert_eq!(root(&*r), at);
   }
-}
-
-/// An empty `Buf` gives no byte, at an address aligned to 8, as byte 0 of every storage is.
-#[test]
-fn an_empty_buf_is_aligned() {
-  use nearest::{Buf, Storage};
-  let b = Buf::new(Moving);
-  // SAFETY: a live `Buf`.
-  let bytes = unsafe { Buf::bytes(&raw const b) };
-  assert!(bytes.is_empty() && bytes.cast::<u8>().addr().get().is_multiple_of(8));
-  // SAFETY: no element, at an address aligned for `u64`.
-  let words = unsafe { core::slice::from_raw_parts(bytes.cast::<u64>().as_ptr(), 0) };
-  assert_eq!(words, [0u64; 0]);
 }

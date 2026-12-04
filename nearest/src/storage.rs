@@ -1,7 +1,6 @@
 use core::{
   alloc::{Allocator, Layout},
   mem::MaybeUninit,
-  num::NonZero,
   ptr::{self, NonNull},
 };
 
@@ -10,10 +9,11 @@ use crate::flat::ALIGN;
 /// The memory of a region: a run of bytes, which may grow.
 ///
 /// [`Buf`] keeps them in a block of an allocator. An array or a borrowed slice of
-/// `MaybeUninit<U>`, for a `U` aligned to 8 bytes or more, keeps them where it is: in the region
-/// for an array, which moves its bytes with it, and in a buffer of your own for a slice, without
-/// a heap. A region holds a value whose pointers are relative to their own address, so its bytes
-/// may move with the storage between two uses of the region.
+/// `MaybeUninit<Word>` keeps them where it is: in the region for an array, which moves its bytes
+/// with it, and in a buffer of your own for a slice, without a heap. A region holds a value whose
+/// pointers are relative to their own address, so its bytes may move with the storage between two
+/// uses of the region. Each length of an array is a type of its own, for which the code of a
+/// region is compiled again; a slice is one type for every length.
 ///
 /// A region zeroes the bytes of its storage as it uses them, so they may hold anything,
 /// initialized or not.
@@ -21,14 +21,10 @@ use crate::flat::ALIGN;
 /// ```
 /// use core::mem::MaybeUninit;
 ///
-/// use nearest::{Near, Region, flat};
+/// use nearest::{Near, Region, Word, flat};
 ///
 /// #[flat]
 /// struct Msg { id: u8, body: Near<str> }
-///
-/// #[repr(C, align(8))]
-/// #[derive(Clone, Copy)]
-/// struct Word([u8; 8]); // `u64` is aligned to 8 on 64-bit targets only
 ///
 /// // 64 bytes in the region itself, which moves them with it.
 /// let mut r = Region::new_in(Msg::new(1, "hi"), [MaybeUninit::<Word>::uninit(); 8]);
@@ -44,16 +40,16 @@ use crate::flat::ALIGN;
 /// # Safety
 ///
 /// [`bytes`](Self::bytes) only reads `*this`, which may come from a shared reference, and returns
-/// the bytes of the storage there: at most `isize::MAX` of them, byte 0 aligned to 8 (also when
-/// there are none), valid for reads, and for writes where `this` is. They are this storage value's
+/// the bytes of the storage there: at most `isize::MAX` of them, byte 0 aligned to 8 if there are
+/// any, valid for reads, and for writes if `this` allows writes. They are this storage value's
 /// alone: no other value, a clone or a copy of it included, reaches them while it holds them, and
-/// a clone holds a copy of them, as many with the same content. They keep their address and their
-/// content until the storage grows, moves or is dropped, and nothing but a pointer from `bytes`
-/// reaches them meanwhile.
+/// nothing but a pointer from `bytes` reaches them. They keep their content, every byte of it,
+/// while the storage lives, also when it grows or moves, and a clone holds a copy of them, as many
+/// with the same content. They keep their address until the storage grows or moves.
 ///
 /// [`grow`](Self::grow) returns whether the storage holds at least `len` bytes once it returns. It
-/// changes nothing if the storage holds them already, or if it returns `false`; otherwise it may
-/// add bytes, which may move them, and keeps the content of those there were.
+/// changes nothing if the storage holds them already, if it returns `false`, or if it unwinds;
+/// otherwise it may add bytes.
 pub unsafe trait Storage {
   /// The bytes of the storage at `this`.
   ///
@@ -111,9 +107,7 @@ impl<A: Allocator> Buf<A> {
   /// A storage with no block yet, which `alloc` gives when the region needs it.
   #[must_use]
   pub const fn new(alloc: A) -> Self {
-    // No byte, at an address aligned to `ALIGN`, as byte 0 of a storage is.
-    let none = NonNull::without_provenance(NonZero::<usize>::MIN.saturating_add(ALIGN - 1));
-    Self { block: NonNull::slice_from_raw_parts(none, 0), alloc }
+    Self { block: NonNull::slice_from_raw_parts(NonNull::dangling(), 0), alloc }
   }
 }
 
@@ -181,20 +175,25 @@ impl<A: Allocator + Clone> Clone for Buf<A> {
   }
 }
 
-/// Rejects, at compile time, an element of an array or a slice that is a storage but is aligned
-/// to less than [`ALIGN`].
-const fn aligned_element<U>() {
-  const {
-    assert!(align_of::<U>() >= ALIGN, "a storage of `MaybeUninit<U>` needs `U` aligned to 8");
-  };
+/// Eight bytes, aligned to 8 on every target, without padding: the element of an array or a
+/// slice that holds the bytes of a region, `[MaybeUninit<Word>; N]` or `&mut [MaybeUninit<Word>]`.
+///
+/// A move or a copy of a `MaybeUninit<U>` keeps the bytes of `U` that are not padding, and only
+/// those, so the element has none: every byte of the region moves with an array.
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+pub struct Word {
+  _bytes: [u8; 8],
 }
 
-// SAFETY: the array is its bytes, at most `isize::MAX` as any value, aligned to 8 since `U` is;
-// `MaybeUninit` holds any bytes. They are where the array is, and reached through `this`; a copy
-// is another array. It does not grow.
-unsafe impl<U, const N: usize> Storage for [MaybeUninit<U>; N] {
+const _: () = assert!(size_of::<Word>() == ALIGN && align_of::<Word>() == ALIGN);
+
+// SAFETY: the array is its bytes, at most `isize::MAX` as any value, aligned to 8 since `Word`
+// is. `MaybeUninit` holds any bytes, and keeps every one when the array moves or is copied, since
+// `Word` has no padding. They are where the array is, and reached through `this`; a copy is
+// another array. It does not grow.
+unsafe impl<const N: usize> Storage for [MaybeUninit<Word>; N] {
   unsafe fn bytes(this: *const Self) -> NonNull<[u8]> {
-    aligned_element::<U>();
     // SAFETY: per the caller, `this` is not null.
     let start = unsafe { NonNull::new_unchecked(this.cast_mut().cast()) };
     NonNull::slice_from_raw_parts(start, size_of::<Self>())
@@ -202,17 +201,16 @@ unsafe impl<U, const N: usize> Storage for [MaybeUninit<U>; N] {
 }
 
 // SAFETY: as for an array, for the slice that the reference borrows uniquely, whose bytes are
-// reached through it.
-unsafe impl<U> Storage for &mut [MaybeUninit<U>] {
+// reached through it; a move of the reference does not move them.
+unsafe impl Storage for &mut [MaybeUninit<Word>] {
   unsafe fn bytes(this: *const Self) -> NonNull<[u8]> {
-    aligned_element::<U>();
     // SAFETY: per the caller, `this` holds a reference, so not null; the slice is reached through
     // that reference, which borrows it mutably.
     unsafe {
       let slice = (&raw const **this).cast_mut();
       NonNull::slice_from_raw_parts(
         NonNull::new_unchecked(slice.cast()),
-        slice.len() * size_of::<U>(),
+        slice.len() * size_of::<Word>(),
       )
     }
   }

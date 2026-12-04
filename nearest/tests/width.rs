@@ -9,14 +9,9 @@ use std::{
 };
 
 use nearest::{
-  Edit, Error, Near, Offset, Region, flat,
+  Edit, Error, Near, Offset, Region, Word, flat,
   puns::{Error::Validity, Pun, layout::Endian, num},
 };
-
-/// An element of a storage of bytes of your own: aligned to 8 on every target.
-#[repr(C, align(8))]
-#[derive(Clone, Copy)]
-struct Word([u8; 8]);
 
 /// The byte order of an offset, which its layout says, as the tests read it.
 trait Ordered: Offset {
