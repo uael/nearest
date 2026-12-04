@@ -47,9 +47,8 @@ use crate::flat::ALIGN;
 /// while the storage lives, also when it grows or moves, and a clone holds a copy of them, as many
 /// with the same content. They keep their address until the storage grows or moves.
 ///
-/// [`grow`](Self::grow) returns whether the storage holds at least `len` bytes once it returns. It
-/// changes nothing if the storage holds them already, if it returns `false`, or if it unwinds;
-/// otherwise it may add bytes.
+/// [`grow`](Self::grow) keeps the content of the bytes there were, whether it adds bytes or not,
+/// and also when it unwinds. A region reads from `bytes` how many there are once it returns.
 pub unsafe trait Storage {
   /// The bytes of the storage at `this`.
   ///
@@ -57,12 +56,8 @@ pub unsafe trait Storage {
   /// `this` points to a live storage.
   unsafe fn bytes(this: *const Self) -> NonNull<[u8]>;
 
-  /// Makes at least `len` bytes: whether the storage holds them. By default, a storage does not
-  /// grow.
-  fn grow(&mut self, len: usize) -> bool {
-    // SAFETY: `self` is a live storage.
-    unsafe { Self::bytes(self) }.len() >= len
-  }
+  /// Makes at least `len` bytes, if the storage can. By default, a storage does not grow.
+  fn grow(&mut self, _len: usize) {}
 }
 
 /// A [`Storage`] in a block of the allocator `A`, aligned to 8 bytes on every target: the
@@ -119,18 +114,18 @@ impl<A: Allocator + Default> Default for Buf<A> {
 
 // SAFETY: the block is of the size of a valid layout, so at most `isize::MAX` bytes, aligned to
 // `ALIGN`, 8, and the storage's alone: a clone has a block of its own. `grow` asks for a larger
-// block only, keeping its bytes, and moves it only when it returns `true`.
+// block only, and keeps its bytes: it changes the block only once the allocator gave one.
 unsafe impl<A: Allocator> Storage for Buf<A> {
   unsafe fn bytes(this: *const Self) -> NonNull<[u8]> {
     // SAFETY: per the caller.
     unsafe { (*this).block }
   }
 
-  fn grow(&mut self, len: usize) -> bool {
+  fn grow(&mut self, len: usize) {
     if len <= self.block.len() {
-      return true;
+      return;
     }
-    let Ok(new) = Layout::from_size_align(len, ALIGN) else { return false };
+    let Ok(new) = Layout::from_size_align(len, ALIGN) else { return };
     let block = if self.block.is_empty() {
       self.alloc.allocate(new)
     } else {
@@ -139,7 +134,9 @@ unsafe impl<A: Allocator> Storage for Buf<A> {
       unsafe { self.alloc.grow(self.block.cast(), layout(self.block.len()), new) }
     };
     // A block larger than asked is used up to `len`, so that its layout stays the one asked.
-    block.map(|block| self.block = NonNull::slice_from_raw_parts(block.cast(), len)).is_ok()
+    if let Ok(block) = block {
+      self.block = NonNull::slice_from_raw_parts(block.cast(), len);
+    }
   }
 }
 

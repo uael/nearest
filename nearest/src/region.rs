@@ -92,7 +92,7 @@ impl<T: Flat> Region<T> {
 
 impl<T: Flat, S: Storage> Region<T, S> {
   /// A new region holding `value`, in `storage`: [`new`](Region::new) for any storage. The
-  /// region zeroes the bytes of the storage.
+  /// region zeroes the bytes of the storage as it uses them.
   ///
   /// ```
   /// use core::mem::MaybeUninit;
@@ -246,9 +246,10 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// struct Msg { id: u8, body: Near<str> }
   ///
   /// let r = Region::new(Msg::new(1, "hi"));
-  /// assert!(nearest::view::<Msg>(r.as_bytes().unwrap()).is_ok());
+  /// let bytes = r.as_bytes().unwrap();
+  /// assert!(nearest::view::<Msg>(bytes).is_ok());
   /// // SAFETY: `from_bytes_in` accepts the bytes that `view` accepts, in this build.
-  /// let back = unsafe { Region::<Msg>::from_bytes_unchecked_in(r.as_bytes().unwrap(), Buf::default()) };
+  /// let back = unsafe { Region::<Msg>::from_bytes_unchecked_in(bytes, Buf::default()) };
   /// assert_eq!((back.id, &*back.body), (1, "hi"));
   /// ```
   ///

@@ -236,9 +236,9 @@ and `i64`, or as their names say for the offsets of `puns::num`.
 
 A region keeps its bytes in a `Storage`, aligned to 8 bytes on every target. `Region<T>` is in a
 block of the global allocator, `Buf<Global>`, where it grows as needed (`reserve` makes room up
-front); `Buf` takes any other `Allocator`. An array of `MaybeUninit<Word>`, eight bytes aligned to 8,
-keeps the bytes in the region itself, which moves them with it, and a slice of them in a buffer of
-yours, with no heap; growing past it panics (`from_bytes_in` returns an error). A region in any
+front); `Buf` takes any other `Allocator`. An array of `MaybeUninit<Word>`, eight bytes aligned to
+8, keeps the bytes in the region itself, which moves them with it, and a slice of them in a buffer
+of yours, with no heap; growing past it panics (`from_bytes_in` returns an error). A region in any
 storage is built with `new_in`, or loaded with `from_bytes_in`; everything else is the same.
 
 ```rust

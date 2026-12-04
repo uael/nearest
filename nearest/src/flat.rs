@@ -174,9 +174,7 @@ impl<S: Storage> Bump<S> {
   fn extend(&mut self, end: usize) {
     let want = end.max(self.cap.saturating_mul(2)).max(64);
     self.grow(end, want);
-    // SAFETY: as for `base`.
-    let room = unsafe { S::bytes(&raw const self.storage).len() };
-    let to = want.min(self.max).min(room);
+    let to = want.min(self.max).min(self.room());
     // SAFETY: `cap <= to`, within the bytes of the storage, reached through `self`.
     unsafe { Self::ptr(&raw mut *self).add(self.cap).write_bytes(0, to - self.cap) };
     self.cap = to;
@@ -193,14 +191,25 @@ impl<S: Storage> Bump<S> {
     assert!(self.have(end, want), "region exceeds what its storage gives");
   }
 
-  /// [`grow`](Self::grow) without the panics: whether the storage holds the bytes.
+  /// [`grow`](Self::grow) without the panics: whether the storage holds the bytes, as its
+  /// `bytes` says. A storage that holds `end` bytes is not asked for more: `reserve` made them
+  /// room.
   fn have(&mut self, end: usize, want: usize) -> bool {
     // Not `clamp`: a limit below 64 (an `Offset` of the user's) is not a reason to panic.
     let want = want.min(self.max);
+    if self.room() < end {
+      self.storage.grow(want);
+    }
+    if self.room() < end && end < want {
+      self.storage.grow(end);
+    }
+    self.room() >= end
+  }
+
+  /// The bytes that the storage holds.
+  fn room(&self) -> usize {
     // SAFETY: as for `base`.
-    let room = unsafe { S::bytes(&raw const self.storage).len() };
-    // A storage that holds `end` bytes is not asked for more: `reserve` made them room.
-    end <= room || self.storage.grow(want) || (end < want && self.storage.grow(end))
+    unsafe { S::bytes(&raw const self.storage).len() }
   }
 }
 

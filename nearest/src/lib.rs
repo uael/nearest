@@ -334,10 +334,10 @@
 //! # Storage
 //!
 //! A region keeps its bytes in a [`Storage`], aligned to 8 bytes on every target: `Region<T>` is
-//! `Region<T, Buf<Global>>`, a block of the global allocator, and [`Region::reserve`] makes room
-//! up front. [`Buf`] takes any other allocator. An array of `MaybeUninit<Word>` ([`Word`]: eight
-//! bytes aligned to 8) keeps the bytes in the region itself, and a slice of them in a buffer of
-//! your own, on the stack or static, with no heap; growing past it panics, as growing past what the pointers
+//! `Region<T, Buf<Global>>`, a block of the global allocator, and [`Region::reserve`] makes room up
+//! front. [`Buf`] takes any other allocator. An array of `MaybeUninit<Word>` ([`Word`]: eight bytes
+//! aligned to 8) keeps the bytes in the region itself, and a slice of them in a buffer of your own,
+//! on the stack or static, with no heap; growing past it panics, as growing past what the pointers
 //! reach does. A region in any storage is built with [`Region::new_in`], and loaded with
 //! [`Region::from_bytes_in`]; everything else is the same.
 //!

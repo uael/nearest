@@ -170,18 +170,21 @@ fn storage_of_any_content() {
 fn a_storage_grows_only_to_more_bytes() {
   use nearest::{Buf, Storage};
   // SAFETY: a live `Buf`.
-  let bytes = |b: &mut Buf<Moving>| unsafe { Buf::bytes(b) };
+  let bytes = |b: &Buf<Moving>| unsafe { Buf::bytes(b) };
   let mut b = Buf::new(Moving);
-  assert!(b.grow(64));
-  let block = bytes(&mut b);
+  b.grow(64);
+  let block = bytes(&b);
   assert_eq!(block.len(), 64);
-  assert!(b.grow(8) && b.grow(64));
-  assert!(!b.grow(usize::MAX) && !b.grow(isize::MAX.cast_unsigned()));
-  assert_eq!(bytes(&mut b), block);
-  assert!(b.grow(128));
-  assert_eq!(bytes(&mut b).len(), 128);
+  for len in [8, 64, usize::MAX, isize::MAX.cast_unsigned()] {
+    b.grow(len);
+    assert_eq!(bytes(&b), block);
+  }
+  b.grow(128);
+  assert_eq!(bytes(&b).len(), 128);
   let mut words = [MaybeUninit::<nearest::Word>::uninit(); 2];
-  assert!(words.grow(8) && words.grow(16) && !words.grow(17));
+  words.grow(17);
+  // SAFETY: a live array.
+  assert_eq!(unsafe { Storage::bytes(&raw const words) }.len(), 16);
 }
 
 /// A clone has bytes of its own, in every storage: an edit of the region does not reach it.
