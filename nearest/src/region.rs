@@ -6,7 +6,7 @@ use core::{alloc::Allocator, fmt, marker::PhantomData, ops::Deref, slice};
 
 use crate::{
   Emit, Error, Flat,
-  flat::{Buf, Sink, fits, limit},
+  flat::{Buf, Sink, erase, fits, limit},
 };
 
 /// One buffer holding a `T` at byte 0 and everything it points to.
@@ -39,35 +39,16 @@ pub struct Region<
   #[cfg(feature = "alloc")] A: Allocator = Global,
   #[cfg(not(feature = "alloc"))] A: Allocator,
 > {
-  buf: Buf,
-  alloc: A,
+  buf: Buf<A>,
   _t: PhantomData<T>,
 }
 
 impl<T, A: Allocator> Region<T, A> {
-  /// An empty region with no block, of at most `max` bytes, the limit of `T`.
-  const fn empty(alloc: A, max: usize) -> Self {
-    Self { buf: Buf::new::<A>(max), alloc, _t: PhantomData }
-  }
-
-  /// Writes into the buffer where the region is now: the address of its allocator, which moves
-  /// with the region, and of the buffer itself, through which an edit reaches it (I8). Every use
-  /// of the buffer through `&mut self` that may grow it starts here.
-  const fn bind(&mut self) {
-    self.buf.alloc = (&raw const self.alloc).cast();
-    self.buf.me = &raw mut self.buf;
-  }
-
-  /// A region of at most `max` bytes in `alloc` holding a copy of the `len` bytes at `src`, or
-  /// `None` if the allocator does not give a block for them.
-  ///
-  /// # Safety
-  /// `src` is valid for reading `len` bytes, outside a new block, and `len <= max`.
-  unsafe fn copy_of(alloc: A, max: usize, src: *const u8, len: usize) -> Option<Self> {
-    let mut r = Self::empty(alloc, max);
-    r.bind();
-    // SAFETY: the buffer was just bound and is empty; `src` is not in it.
-    unsafe { r.buf.load(src, len) }.then_some(r)
+  /// Writes into the buffer its address where the region is now, through which an edit reaches
+  /// it, and returns it. Every edit starts here, after the region's last move.
+  const fn bind(&mut self) -> *mut Buf {
+    self.buf.me = erase(&raw mut self.buf);
+    self.buf.me
   }
 }
 
@@ -139,10 +120,9 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   /// If the allocator does not give the block.
   pub fn new_in(value: impl Emit<T>, alloc: A) -> Self {
     fits::<T>();
-    let mut r = Self::empty(alloc, limit::<T>());
-    r.bind();
-    // SAFETY: the buffer is bound, live during the call and only reached through the sink.
-    let mut sink = unsafe { Sink::new(&raw mut r.buf) };
+    let mut r = Self { buf: Buf::new(alloc, limit::<T>()), _t: PhantomData };
+    // SAFETY: the buffer is live during the call, and only reached through the sink.
+    let mut sink = unsafe { Sink::new(r.bind()) };
     let at = sink.alloc(size_of::<T>(), align_of::<T>());
     // SAFETY: `at` was just allocated for a `T`.
     unsafe { value.emit(&mut sink, at) };
@@ -171,10 +151,10 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   /// ```
   pub fn edit(&mut self) -> T::Ref<'_, '_> {
     fits::<T>();
-    self.bind();
-    // SAFETY: the root is a `T` at byte 0, the buffer is bound, the region is borrowed for the
-    // edit, and every access of the edit goes through `me` (I8).
-    T::reference(unsafe { T::edit(self.buf.me, 0) })
+    let me = self.bind();
+    // SAFETY: the root is a `T` at byte 0, the region is borrowed for the edit, and every access
+    // of the edit goes through `me`.
+    T::reference(unsafe { T::edit(me, 0) })
   }
 
   /// Makes room for `bytes` more bytes: the block does not grow until the region holds more.
@@ -196,10 +176,8 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   /// # Panics
   /// If the region would exceed its limit, or the allocator does not give the block.
   pub fn reserve(&mut self, bytes: usize) {
-    self.bind();
     let end = self.buf.len().saturating_add(bytes);
-    // SAFETY: the buffer is bound, and only reached through it during the call.
-    unsafe { self.buf.room(end, end) };
+    self.buf.grow(end, end);
   }
 
   /// The bytes in use, borrowed: the value, what it reaches, and what edits left behind. `None`
@@ -258,8 +236,8 @@ impl<T: Flat, A: Allocator> Region<T, A> {
       return Err(Error::Invalid(puns::Error::Size));
     }
     // SAFETY: `bytes` is not in a new block, and within the limit.
-    let r = unsafe { Self::copy_of(alloc, limit::<T>(), bytes.as_ptr(), bytes.len()) };
-    let r = r.ok_or(Error::Alloc)?;
+    let buf = unsafe { Buf::copy_of(alloc, limit::<T>(), bytes.as_ptr(), bytes.len()) };
+    let r = Self { buf: buf.ok_or(Error::Alloc)?, _t: PhantomData };
     // SAFETY: the bytes in use are the copy, initialized.
     let image = unsafe { slice::from_raw_parts(r.buf.base(), r.buf.len()) };
     crate::view::<T>(image)?;
@@ -299,8 +277,8 @@ impl<T: Flat, A: Allocator> Region<T, A> {
     fits::<T>();
     assert!(bytes.len() <= limit::<T>(), "region exceeds what its pointers reach");
     // SAFETY: `bytes` is not in a new block, and within the limit.
-    let r = unsafe { Self::copy_of(alloc, limit::<T>(), bytes.as_ptr(), bytes.len()) };
-    r.expect("region exceeds what its allocator gives")
+    let buf = unsafe { Buf::copy_of(alloc, limit::<T>(), bytes.as_ptr(), bytes.len()) };
+    Self { buf: buf.expect("region exceeds what its allocator gives"), _t: PhantomData }
   }
 }
 
@@ -331,23 +309,9 @@ impl<T, A: Allocator> Deref for Region<T, A> {
   }
 }
 
-impl<T, A: Allocator> Drop for Region<T, A> {
-  fn drop(&mut self) {
-    if let Some((block, layout)) = self.buf.block() {
-      // SAFETY: the block is of this allocator, and fits `layout`.
-      unsafe { self.alloc.deallocate(block, layout) };
-    }
-  }
-}
-
 impl<T, A: Allocator + Clone> Clone for Region<T, A> {
   fn clone(&self) -> Self {
-    let (base, len) = (self.buf.base(), self.buf.len());
-    // SAFETY: the bytes in use are in the block of `self`, not in a new one, within the limit.
-    let r = unsafe { Self::copy_of(self.alloc.clone(), self.buf.max(), base, len) };
-    let mut r = r.expect("region exceeds what its allocator gives");
-    (r.buf.init, r.buf.loaded) = (self.buf.init, self.buf.loaded);
-    r
+    Self { buf: self.buf.clone(), _t: PhantomData }
   }
 }
 

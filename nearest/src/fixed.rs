@@ -8,8 +8,9 @@ use core::{
 
 /// An allocator over a buffer that it borrows, without a heap.
 ///
-/// It gives one block at a time, from the first address of the buffer aligned as asked to its
-/// end, so a region in it grows to the whole buffer, and past it panics. It needs no `alloc`.
+/// It gives one block at a time, at the first address of the buffer aligned as asked, of the size
+/// asked, and grows it in place, so a region in it grows to the whole buffer, and past it panics.
+/// It needs no `alloc`.
 ///
 /// ```
 /// use core::mem::MaybeUninit;
@@ -42,17 +43,17 @@ impl<'a> Fixed<'a> {
     Self { start: NonNull::from_mut(buf).cast(), len, given: Cell::new(false), _buf: PhantomData }
   }
 
-  /// The block from `at` to the end of the buffer, if it holds `layout`.
+  /// The block of `layout` at `at`, if the buffer holds it from there.
   ///
   /// # Safety
   /// `at` is in the buffer or at its end.
-  unsafe fn rest(&self, at: NonNull<u8>, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+  unsafe fn fit(&self, at: NonNull<u8>, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
     // SAFETY: per the caller, `at` is at or after the start, in the same buffer.
     let room = self.len - unsafe { at.offset_from_unsigned(self.start) };
     if room < layout.size() || !at.addr().get().is_multiple_of(layout.align()) {
       return Err(AllocError);
     }
-    Ok(NonNull::slice_from_raw_parts(at, room))
+    Ok(NonNull::slice_from_raw_parts(at, layout.size()))
   }
 }
 
@@ -62,7 +63,8 @@ unsafe impl Send for Fixed<'_> {}
 
 // SAFETY: a block is in the buffer, which is borrowed for `'a`, so it stays valid while the
 // allocator lives, wherever it moves; one block is out at a time, so blocks do not overlap.
-// `grow` and `shrink` keep the block where it is, and so keep its bytes.
+// `grow` and `shrink` keep the block where it is, and so keep its bytes. A block is of the size
+// of its layout, so `grow_zeroed` zeroes every byte that it adds.
 unsafe impl Allocator for Fixed<'_> {
   fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
     if self.given.get() {
@@ -73,7 +75,7 @@ unsafe impl Allocator for Fixed<'_> {
       return Err(AllocError);
     }
     // SAFETY: `skip <= len`, so the address is in the buffer or at its end.
-    let block = unsafe { self.rest(self.start.add(skip), layout)? };
+    let block = unsafe { self.fit(self.start.add(skip), layout)? };
     self.given.set(true);
     Ok(block)
   }
@@ -89,7 +91,7 @@ unsafe impl Allocator for Fixed<'_> {
     layout: Layout,
   ) -> Result<NonNull<[u8]>, AllocError> {
     // SAFETY: the block is the one out, in the buffer.
-    unsafe { self.rest(block, layout) }
+    unsafe { self.fit(block, layout) }
   }
 
   unsafe fn grow_zeroed(
@@ -99,7 +101,7 @@ unsafe impl Allocator for Fixed<'_> {
     layout: Layout,
   ) -> Result<NonNull<[u8]>, AllocError> {
     // SAFETY: as for `grow`.
-    let new = unsafe { self.rest(block, layout)? };
+    let new = unsafe { self.fit(block, layout)? };
     // SAFETY: the block holds `layout.size()` bytes, at least `old.size()`.
     unsafe { block.add(old.size()).write_bytes(0, layout.size() - old.size()) };
     Ok(new)
@@ -112,6 +114,6 @@ unsafe impl Allocator for Fixed<'_> {
     layout: Layout,
   ) -> Result<NonNull<[u8]>, AllocError> {
     // SAFETY: as for `grow`.
-    unsafe { self.rest(block, layout) }
+    unsafe { self.fit(block, layout) }
   }
 }

@@ -1,7 +1,7 @@
 use core::{
   alloc::{Allocator, Layout},
   marker::PhantomData,
-  mem::{MaybeUninit, needs_drop},
+  mem::{self, MaybeUninit, needs_drop},
   num::NonZero,
   ptr::{self, NonNull},
   slice,
@@ -70,7 +70,7 @@ pub const fn fits_behind<T: Flat, O: Offset>() {
 }
 
 /// The layout of a block of `size` bytes: aligned to [`ALIGN`].
-const fn block(size: usize) -> Layout {
+const fn layout(size: usize) -> Layout {
   // SAFETY: `ALIGN` is a power of two, and `size` is at most the limit of a region, at most
   // `isize::MAX` rounded down to a multiple of `ALIGN`.
   unsafe { Layout::from_size_align_unchecked(size, ALIGN) }
@@ -78,95 +78,90 @@ const fn block(size: usize) -> Layout {
 
 /// The bytes of a region: a block of its allocator, of which the first `len` are in use.
 ///
-/// A block does not move when its region moves, so the address of the bytes is kept. The
-/// allocator moves with the region, so its address (`alloc`) is written on every use of the
-/// region through `&mut` (`Region::bind`), before anything can grow the block.
+/// The region holds a `Buf<A>`. Handles and builders, which have no allocator type, reach it as a
+/// `Buf`, which is `Buf<dyn Allocator>`: only a growth calls the allocator, through its vtable.
+/// The block does not move when its region moves; the allocator moves with it, inside.
 ///
-/// The region zeroes the block itself, as it uses it, so an allocator may hand out memory of any
-/// content: `cap` is the zeroed prefix, which `alloc` hands out without a call, and `mem` the
-/// whole block.
+/// The allocator zeroes the bytes it adds to the block (`allocate_zeroed`, `grow_zeroed`), so it
+/// may hold memory of any content, and the region zeroes nothing itself but what a loaded image
+/// does not cover.
 ///
-/// Invariants, also while unwinding: `len <= cap <= mem <= max`, so every distance fits every
-/// pointer of the region; the bytes in `[len, cap)` are zero, and those in `[cap, mem)`
-/// anything. If `mem` is not zero, `ptr` is a block of the allocator of the region that fits
-/// `block(mem)`; if it is zero, the region has no block.
-pub struct Buf {
-  /// Byte 0.
-  ptr: NonNull<u8>,
-  /// Bytes in use or zero: `alloc` grows nothing below it.
-  cap: usize,
+/// Invariants, also while unwinding: `len <= block.len() <= max`, so every distance fits every
+/// pointer of the region, and the bytes of the block past `len` are zero. If the block is not
+/// empty, it is a block of `alloc` that fits `layout(block.len())`; if it is, the region has none.
+#[repr(C)]
+pub struct Buf<A: ?Sized + Allocator = dyn Allocator> {
+  /// The address of this buffer, where its region was last bound (`Region::bind`). Every access
+  /// of an edit goes through it, so that all of them have the same provenance; a handle, whose
+  /// address is the buffer, reads it first. It is the first field (`repr(C)`) so that a handle
+  /// reads it without knowing `A`.
+  pub(crate) me: *mut Buf,
+  /// The block, of at most `max` bytes.
+  block: NonNull<[u8]>,
   len: usize,
-  /// Bytes of the block at `ptr`, at most `max`.
-  mem: usize,
   /// The limit of the region (see [`limit`]).
   max: usize,
   /// The end of the image that the region was loaded from, 0 if it was built: the capacity of
   /// a list whose block starts before it is not trusted (see `List::read`).
   pub(crate) loaded: usize,
-  /// The allocator of the region, where the region was when it was last bound.
-  pub(crate) alloc: *const (),
-  /// Grows the block to at least a number of bytes, through the allocator at `alloc`.
-  regrow: unsafe fn(&mut Buf, usize) -> bool,
-  /// The address of this `Buf`, written by `Region::edit`. Every access of an edit goes
-  /// through it, so that all of them have the same provenance (I8).
-  pub(crate) me: *mut Buf,
   /// Every byte in use is initialized, which `as_bytes` needs. The region writes only
   /// initialized bytes, and keeps the bytes of padding, but an assignment through a `&mut` writes
   /// the padding of its value as uninitialized: handing out a `&mut` that reaches a type with
   /// padding clears it (`Raw::handed`).
   pub(crate) init: bool,
+  alloc: A,
 }
 
-// SAFETY: `ptr` is the region's own block, and `alloc` and `me` the addresses of the region's
-// allocator and of the `Buf` itself, all used while the region is borrowed mutably; a region is
-// `Send` or `Sync` as its allocator is.
-unsafe impl Send for Buf {}
+// SAFETY: `block` is the region's own block, and `me` the address of the buffer itself, used
+// while the region is borrowed mutably; a buffer is `Send` or `Sync` as its allocator is.
+unsafe impl<A: ?Sized + Allocator + Send> Send for Buf<A> {}
 // SAFETY: as above; nothing is written through a shared `Buf`.
-unsafe impl Sync for Buf {}
+unsafe impl<A: ?Sized + Allocator + Sync> Sync for Buf<A> {}
 
-/// Grows the block of `buf` to at least `bytes` bytes, at most its limit, through the `A` at
-/// `buf.alloc`, or allocates the first block: whether the allocator gave it. If it did not, the
-/// block is as before.
-///
-/// # Safety
-/// `buf.alloc` is the allocator of the region, where it is now, an `A`, and `buf` holds a block
-/// of it if `mem` is not zero.
-unsafe fn regrow<A: Allocator>(buf: &mut Buf, bytes: usize) -> bool {
-  // SAFETY: per the caller.
-  let alloc = unsafe { &*buf.alloc.cast::<A>() };
-  let new = block(bytes);
-  let block = if buf.mem == 0 {
-    alloc.allocate(new)
-  } else {
-    // SAFETY: the block is of this allocator and fits `block(mem)`, and `mem < bytes`.
-    unsafe { alloc.grow(buf.ptr, block(buf.mem), new) }
-  };
-  let Ok(block) = block else { return false };
-  buf.ptr = block.cast();
-  // The block may be larger than asked: what is past the limit is not used, and `block(mem)`
-  // still fits it, since `bytes <= mem`.
-  buf.mem = block.len().min(buf.max);
-  true
+/// `buf` as handles reach it: its allocator behind a `dyn`, whose lifetime is erased. A `Buf` is
+/// only used while its region is borrowed mutably, during which the allocator lives.
+#[expect(clippy::transmute_ptr_to_ptr, reason = "a cast cannot extend the lifetime of a `dyn`")]
+pub(crate) const fn erase<A: Allocator>(buf: *mut Buf<A>) -> *mut Buf {
+  // SAFETY: the same pointer, address and vtable, of a type that differs only by a lifetime.
+  unsafe { mem::transmute::<*mut Buf<dyn Allocator + '_>, *mut Buf>(buf) }
 }
 
-impl Buf {
-  /// An empty buffer, with no block, for a region of at most `max` bytes, a multiple of
-  /// [`ALIGN`] that every distance fits, whose allocator is an `A`.
-  pub(crate) const fn new<A: Allocator>(max: usize) -> Self {
+impl<A: Allocator> Buf<A> {
+  /// An empty buffer, with no block, in `alloc`, for a region of at most `max` bytes, a multiple
+  /// of [`ALIGN`] that every distance fits.
+  pub(crate) const fn new(alloc: A, max: usize) -> Self {
     Self {
-      ptr: NonNull::dangling(),
-      cap: 0,
+      me: erase(ptr::null_mut::<Self>()),
+      block: NonNull::slice_from_raw_parts(NonNull::dangling(), 0),
       len: 0,
-      mem: 0,
       max,
       loaded: 0,
-      alloc: ptr::null(),
-      regrow: regrow::<A>,
-      me: ptr::null_mut(),
       init: true,
+      alloc,
     }
   }
 
+  /// A buffer in `alloc` holding a copy of the `len` bytes at `src`, the image of a region of at
+  /// most `max` bytes, or `None` if the allocator does not give a block for them.
+  ///
+  /// # Safety
+  /// `src` is valid for reading `len` bytes, outside a new block, and `len <= max`.
+  pub(crate) unsafe fn copy_of(alloc: A, max: usize, src: *const u8, len: usize) -> Option<Self> {
+    let mut buf = Self::new(alloc, max);
+    let block = buf.alloc.allocate(layout(len)).ok()?;
+    let block = NonNull::slice_from_raw_parts(block.cast::<u8>(), block.len().min(max));
+    // SAFETY: the block is new and holds at least `len` bytes, the image; the bytes after it are
+    // of any content, and zeroed up to what the region uses of the block.
+    unsafe {
+      ptr::copy_nonoverlapping(src, block.cast::<u8>().as_ptr(), len);
+      block.cast::<u8>().add(len).write_bytes(0, block.len() - len);
+    }
+    (buf.block, buf.len, buf.loaded) = (block, len, len);
+    Some(buf)
+  }
+}
+
+impl<A: ?Sized + Allocator> Buf<A> {
   /// Bytes in use.
   pub(crate) const fn len(&self) -> usize {
     self.len
@@ -174,95 +169,78 @@ impl Buf {
 
   /// Byte 0, for writing.
   pub(crate) const fn ptr(&self) -> *mut u8 {
-    self.ptr.as_ptr()
+    self.block.cast::<u8>().as_ptr()
   }
 
   /// Byte 0, for reading.
   pub(crate) const fn base(&self) -> *const u8 {
-    self.ptr.as_ptr()
-  }
-
-  /// The limit of the region.
-  pub(crate) const fn max(&self) -> usize {
-    self.max
-  }
-
-  /// The block and its layout, to give back to the allocator, if the region has one.
-  pub(crate) const fn block(&self) -> Option<(NonNull<u8>, Layout)> {
-    if self.mem == 0 { None } else { Some((self.ptr, block(self.mem))) }
+    self.ptr()
   }
 
   /// `size` zeroed bytes (bytes past `len` are never written) whose byte `inset` is aligned to
-  /// `align`; returns their position.
-  ///
-  /// # Safety
-  /// The buffer is bound, and its region is where it was then.
+  /// `align`; returns their position. Below the end of the block it calls nothing; past it, the
+  /// block doubles, to at least 64 bytes.
   #[inline]
-  pub(crate) unsafe fn alloc(&mut self, size: usize, align: usize, inset: usize) -> usize {
+  pub(crate) fn alloc(&mut self, size: usize, align: usize, inset: usize) -> usize {
     let at = align_up(self.len + inset, align) - inset;
     let end = at.saturating_add(size);
-    if end > self.cap {
-      // SAFETY: forwarded.
-      unsafe { self.grow(end) };
+    if end > self.block.len() {
+      self.grow(end, end.max(self.block.len().saturating_mul(2)).max(64));
     }
     self.len = end;
     at
   }
 
-  /// Makes `end` bytes available: zeroes the block past `cap`, twice as much as is in use and at
-  /// least 64 bytes, asking the allocator for a larger block first if it is shorter than `end`.
-  /// Anything past the limit, or past what the allocator gives, comes here and panics, before
-  /// anything changes.
-  ///
-  /// # Safety
-  /// As for [`alloc`](Self::alloc).
-  #[cold]
-  unsafe fn grow(&mut self, end: usize) {
-    // Not `clamp`: a limit below 64 (an `Offset` of the user's) is not a reason to panic.
-    let want = end.max(self.cap.saturating_mul(2)).max(64).min(self.max);
-    // SAFETY: forwarded.
-    unsafe { self.room(end, want) };
-    let to = want.min(self.mem);
-    // SAFETY: `cap <= to <= mem`, within the block.
-    unsafe { self.ptr().add(self.cap).write_bytes(0, to - self.cap) };
-    self.cap = to;
-  }
-
-  /// Makes the block at least `end` bytes, asking the allocator for `want` if it is shorter, or
-  /// for `end` if it does not give `want`: a buffer of a fixed size may hold what is needed, not
-  /// what a growth would like.
+  /// Makes the block at least `end` bytes, asking the allocator for `want`, at most the limit, if
+  /// it is shorter, or for `end` if it does not give `want`: a buffer of a fixed size may hold
+  /// what is needed, not what a growth would like.
   ///
   /// # Panics
-  /// If `end` is past the limit, or the allocator does not give the block.
-  ///
-  /// # Safety
-  /// As for [`alloc`](Self::alloc).
-  pub(crate) unsafe fn room(&mut self, end: usize, want: usize) {
+  /// If `end` is past the limit, or the allocator does not give the block; nothing changes then.
+  #[cold]
+  pub(crate) fn grow(&mut self, end: usize, want: usize) {
     assert!(end <= self.max, "region exceeds what its pointers reach");
-    // SAFETY: forwarded; a refused growth leaves the block as it was.
-    let given = end <= self.mem
-      || unsafe { (self.regrow)(self, want) }
-      || (end < want && unsafe { (self.regrow)(self, end) });
+    // Not `clamp`: a limit below 64 (an `Offset` of the user's) is not a reason to panic.
+    let want = want.min(self.max);
+    let given = end <= self.block.len() || self.regrow(want) || (end < want && self.regrow(end));
     assert!(given, "region exceeds what its allocator gives");
   }
 
-  /// Copies `len` bytes from `src` into the empty buffer, the image of the region, asking the
-  /// allocator for a block first: whether it gave it. Nothing is written if not.
-  ///
-  /// # Safety
-  /// As for [`alloc`](Self::alloc); the buffer is empty, `len` at most the limit, and `src`
-  /// valid for reading `len` bytes outside it.
-  pub(crate) unsafe fn load(&mut self, src: *const u8, len: usize) -> bool {
-    // SAFETY: forwarded; the block holds `len` bytes once given.
-    unsafe {
-      if len > self.mem && !(self.regrow)(self, len) {
-        return false;
-      }
-      ptr::copy_nonoverlapping(src, self.ptr(), len);
-    }
-    // What was zero past `len` still is.
-    (self.len, self.cap, self.loaded) = (len, self.cap.max(len), len);
+  /// Asks the allocator for a block of `size` bytes, more than the block has, zeroed past it and
+  /// holding its bytes, or for the first block: whether it gave it. If not, the block is as
+  /// before.
+  fn regrow(&mut self, size: usize) -> bool {
+    let new = layout(size);
+    let block = if self.block.len() == 0 {
+      self.alloc.allocate_zeroed(new)
+    } else {
+      // SAFETY: the block is of this allocator, fits `layout(block.len())`, and is shorter.
+      unsafe { self.alloc.grow_zeroed(self.block.cast(), layout(self.block.len()), new) }
+    };
+    let Ok(block) = block else { return false };
+    // A block larger than asked is used up to the limit: `layout` of that still fits it, and a
+    // later growth zeroes from there, where the allocator zeroed the whole block.
+    self.block = NonNull::slice_from_raw_parts(block.cast(), block.len().min(self.max));
     true
+  }
+}
+
+impl<A: ?Sized + Allocator> Drop for Buf<A> {
+  fn drop(&mut self) {
+    if self.block.len() != 0 {
+      // SAFETY: the block is of this allocator, and fits `layout(block.len())`.
+      unsafe { self.alloc.deallocate(self.block.cast(), layout(self.block.len())) };
+    }
+  }
+}
+
+impl<A: Allocator + Clone> Clone for Buf<A> {
+  fn clone(&self) -> Self {
+    // SAFETY: the bytes in use are in this block, not in a new one, and within the limit.
+    let buf = unsafe { Self::copy_of(self.alloc.clone(), self.max, self.base(), self.len) };
+    let mut buf = buf.expect("region exceeds what its allocator gives");
+    (buf.init, buf.loaded) = (self.init, self.loaded);
+    buf
   }
 }
 
@@ -274,8 +252,8 @@ pub struct Sink {
 
 impl Sink {
   /// # Safety
-  /// `buf` points to a live, bound `Buf` while the sink is used, and every access to that
-  /// `Buf` meanwhile goes through `buf` (its `me` during an edit).
+  /// `buf` points to a live `Buf` while the sink is used, and every access to that `Buf`
+  /// meanwhile goes through `buf` (its `me` during an edit).
   pub(crate) const unsafe fn new(buf: *mut Buf) -> Self {
     Self { buf }
   }
@@ -287,7 +265,7 @@ impl Sink {
   /// `size` bytes aligned to `align`; returns their position.
   #[inline]
   pub(crate) fn alloc(&mut self, size: usize, align: usize) -> usize {
-    // SAFETY: `buf` is live and bound per `new`, and this reborrow ends with the statement.
+    // SAFETY: `buf` is live per `new`, and this reborrow ends with the statement.
     unsafe { (*self.buf).alloc(size, align, 0) }
   }
 
@@ -1000,9 +978,9 @@ impl<O: Offset> List<O> {
     let header = 2 * size_of::<O>();
     let bytes = size_of::<T>().saturating_mul(cap).saturating_add(header);
     let align = align_of::<T>().max(size_of::<O>());
-    // SAFETY: the sink's buffer is live and bound (`Sink::new`), and this reborrow ends with
-    // the statement; then the header was just allocated, and `cap` fits an `O` because the
-    // block is within the region.
+    // SAFETY: the sink's buffer is live (`Sink::new`), and this reborrow ends with the statement;
+    // then the header was just allocated, and `cap` fits an `O` because the block is within the
+    // region.
     let start = unsafe {
       let start = (*sink.buf).alloc(bytes, align, header);
       sink.write_len::<O>(start, cap);

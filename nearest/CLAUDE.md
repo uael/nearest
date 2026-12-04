@@ -57,8 +57,9 @@ bytes of a region the same on every machine.
 - `Old<'e, T>`: no methods; a value that left its place, which can only be written somewhere.
 - `enum Error`: `Invalid(puns::Error)`, `Alloc`; the error of every loader.
 
-Trait impls: `Region`: `Deref`, `Drop` (gives the block back), `Clone` (`A: Clone`), `Debug`,
-`Display`, `PartialEq`, `Eq`; with `serde`, `Serialize` and `Deserialize` (`A: Default`).
+Trait impls: `Region`: `Deref`, `Clone` (`A: Clone`), `Debug`, `Display`, `PartialEq`, `Eq`;
+with `serde`, `Serialize` and `Deserialize` (`A: Default`). Its buffer gives the block back when
+it is dropped.
 `Fixed`: `Allocator`, `Send`. `Near`: `Deref`, `Debug`,
 `Display`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, and
 `IntoIterator` for `&Near<[T]>`; `Debug`, `Display` and the comparisons forward to the value or
@@ -309,9 +310,9 @@ Only what cannot be known before:
 
 - **Size.** Growing past the limit (2 GiB with `i32` at the root), or past what the allocator
   gives, panics before anything changes (the capacity overflow of `Vec`); it is only looked at
-  when the zeroed capacity is used up. `from_bytes_in` returns `Error::Alloc` instead (and
+  when the block is used up. `from_bytes_in` returns `Error::Alloc` instead (and
   `Error::Invalid(puns::Error::Size)` for bytes shorter than a `T` or longer than the limit). The
-  growth is `max(end, 2 * cap, 64)` capped at the limit (not `clamp`, which panicked on a limit
+  growth is `max(end, 2 * block, 64)` capped at the limit (not `clamp`, which panicked on a limit
   below 64, possible with an `Offset` of the user's).
 - **Indices.** `at`, `insert`, `remove`, `swap` panic out of bounds; `try_at` returns `None`.
 - **Loaded bytes.** The loaders check bytes from outside (see Bytes). A region built or edited
@@ -340,8 +341,8 @@ Only what cannot be known before:
 - **I7 — panics leave a valid value.** A place is unchanged or holds the complete new value:
   list lengths are written after the element, `retain` keeps unvisited elements, `set`,
   `replace` and `update` restore the old value.
-- **I8 — one provenance per edit.** `Region::edit` stores `&raw mut self.buf` in `Buf::me`, and
-  the address of the allocator in `Buf::alloc`, where the region is now (`Region::bind`). A handle reads `me` only through its own
+- **I8 — one provenance per edit.** `Region::edit` stores `&raw mut self.buf` in `Buf::me`, where
+  the region is now (`Region::bind`). A handle reads `me` only through its own
   reference; every other access of the edit (handles, `Sink`, `Old`) goes through that
   pointer, each access a reborrow that ends with the statement. So no access invalidates a
   pointer kept by another part of the edit (Tree Borrows). Never keep a `&mut Buf`/`&Buf` across
@@ -351,8 +352,8 @@ Only what cannot be known before:
   (when copied into another region), so a handle on another thread could grow the buffer under
   it. References from a handle (`&T`, `&mut` plain data) and the `Region` are `Send`/`Sync` as
   usual.
-- **Buffer.** `len <= cap <= mem <= max` (the limit), also while unwinding; `[len, cap)` is
-  zero; `[0, len)` is initialized while `init` holds, which only a `&mut` to a type with padding
+- **Buffer.** `len <= block.len() <= max` (the limit), also while unwinding; the block past `len`
+  is zero; `[0, len)` is initialized while `init` holds, which only a `&mut` to a type with padding
   clears (see Bytes).
 - **Unsafe code.** `pub(crate)` never relaxes a safety precondition: a function that has one is
   an `unsafe fn`, whatever its visibility.
@@ -607,42 +608,47 @@ values without pointers, several places are borrowed together through `Pin`:
 ## Allocators
 
 `Region<T, A: Allocator>` keeps its bytes in one block of `A` (`core::alloc::Allocator`, stable
-since 1.100), of the layout `block(size)`: aligned to `ALIGN` (8). `Global` (`alloc`) is the
-default; `reserve(bytes)` makes room up front (nothing written). `Fixed<'a>` borrows a buffer of
-`MaybeUninit<u8>` and gives one block at a time, from the first address of the buffer aligned as
-asked to its end, so a region in it grows to the whole buffer; `grow` and `shrink` keep the block
-where it is. Bytes inside the allocator value cannot be the allocator: the contract of
+since 1.100), of the layout `layout(size)`: aligned to `ALIGN` (8). `Global` (`alloc`) is the
+default; `reserve(bytes)` makes room up front (zeroed, as any growth). `Fixed<'a>` borrows a
+buffer of `MaybeUninit<u8>` and gives one block at a time, at the first address of the buffer
+aligned as asked, of the size asked (so `grow_zeroed` zeroes all it adds), and grows it in place,
+so a region in it grows to the whole buffer; `grow` and `shrink` keep the block where it is. Bytes inside the allocator value cannot be the allocator: the contract of
 `Allocator` requires a block to stay valid when its allocator moves, so `Fixed` borrows. Any other
 allocator works the same. `new_in(value, alloc)` builds in any allocator, the value first as in
 `Box::new_in`; `new` is `new_in(value, Global)`, `from_bytes` is `from_bytes_in(bytes, Global)`.
 Everything else is the same for every allocator.
 
-The block may hold anything, initialized or not, when given and where growing adds to it: the
-region zeroes what it uses. A block that the allocator gives larger than asked is used up to the
-limit only.
+The allocator zeroes what it adds to the block (`Allocator::allocate_zeroed`, `grow_zeroed`), so
+a block may hold anything when given. A block that the allocator gives larger than asked is used
+up to the limit only.
 
-Handles never see the allocator; they reach one concrete `Buf` (`flat.rs`): `ptr` (byte 0),
-`len`, `cap` (the zeroed prefix: `[len, cap)` zero, `[cap, mem)` anything), `mem` (bytes of the
-block, at most `max`; 0 when there is no block), `max` (the limit, given at creation:
-`limit::<T>()`, or the source's for `clone`), `loaded` (the end of the loaded image), `alloc` and
-`regrow` (the address of the allocator, and a function pointer made for `A` that grows the block
-through it), `me` (I8) and `init`. `Buf` is `Send`/`Sync` by an explicit impl; a region is `Send`,
-`Sync`, `Unpin` as its allocator is (`Global` is all three, `Fixed` is `Send` and `Unpin`).
+The region holds a `Buf<A>` (`flat.rs`): `me` (I8), `block` (a `NonNull<[u8]>`, at most `max`
+bytes; empty when there is none), `len`, `max` (the limit, given at creation: `limit::<T>()`, or
+the source's for `clone`), `loaded` (the end of the loaded image), `init`, and the allocator, its
+last field. Handles never see the allocator type: they reach the buffer as `Buf`, which is
+`Buf<dyn Allocator>`, the same struct unsized, and `me` is that pointer, data and vtable, read
+by a handle from the first field (`repr(C)`). Its type says `'static` for the allocator, which
+`flat::erase` writes with a `transmute`, since a cast cannot extend the lifetime of a `dyn`: it is
+used only while the region is borrowed mutably, during which the allocator lives. `Buf` is
+`Send`/`Sync` as its allocator is, by an explicit impl; a region is `Send`, `Sync`, `Unpin` as its
+allocator is (`Global` is all three, `Fixed` is `Send` and `Unpin`).
 
-- Allocating below `cap` is the hot path and calls nothing. Past it, the cold `Buf::grow` zeroes
-  the next part, doubling (`max(end, 2 * cap)`, clamped to `[64, max]`, at most `mem`), and
-  calls `regrow` first only if `mem` is too short: `Allocator::allocate` for the first block,
-  `Allocator::grow` after, which may move the block. Zeroing costs the bytes used, never the
-  block's size. Loading copies the image and zeroes nothing.
+- Allocating below the end of the block is the hot path and calls nothing. Past it, the cold
+  `Buf::grow` asks the allocator for twice the block (`max(end, 2 * block, 64)`, at most `max`),
+  or for `end` if it does not give that: `allocate_zeroed` for the first block, `grow_zeroed`
+  after, which may move the block, through the vtable for a handle. Zeroing costs the size of the
+  block: at most twice the bytes used, or what `reserve` asked. Loading copies the image and zeroes
+  only what a block larger than asked adds.
 - A block does not move when its region moves, so reads through `&self` (`Deref`, `as_bytes`,
-  `clone`) use `ptr`. The allocator moves with the region, so every use through `&mut self` that
-  may grow the block (`new_in`, `edit`, `reserve`, loading) first writes its address into the
-  `Buf` (`Region::bind`), after the region's last move.
+  `clone`) use `block`. The allocator moves with the region, inside its buffer, so `Region`
+  calls it directly; an edit (`new_in`, `edit`) first writes `me` (`Region::bind`), after the
+  region's last move.
 - A region cannot move while a handle, an `Old` or a reference into it lives: all borrow it.
-- `Drop` gives the block back with `deallocate`, with the layout `block(mem)`, which fits it.
+- Dropping the buffer gives the block back with `deallocate`, with the layout of its size, which
+  fits it.
 
 Soundness for any allocator keeping its contract: the region reads only below `len`, and every
-byte there was written by it (a value, or the zeros of `cap`) and kept since, so it is
+byte there was written by it (a value, or the zeros of the allocator) and kept since, so it is
 initialized but for the padding that an assignment through a `&mut` wrote (`init`); the block is
 the region's alone until it is deallocated, and stays valid while the allocator lives, wherever
 it moves; a growth that the allocator refuses leaves the block as it was, and panics. The block is
@@ -652,7 +658,7 @@ every offset fits.
 
 A block that the allocator does not give panics where the heap would grow: `new_in`,
 `from_bytes_unchecked_in`, `clone`, `reserve`, edits. `from_bytes_in` loads bytes from outside and
-returns an error: it asks the allocator for a block (`Buf::load`), copies, and checks the copy.
+returns an error: it asks the allocator for a block (`Buf::copy_of`), copies, and checks the copy.
 
 ## Bytes
 
@@ -742,8 +748,8 @@ loaders of 0.8.1 accepted, whose results were those of 0.7.
 Files of `src/`:
 
 - `lib.rs`: crate docs, exports, `Edit<'e, T>`, `__private`.
-- `flat.rs`: `ALIGN` (see Layout), `limit`, `aligned`, `fits`, `fits_behind`, `block`, `Buf`
-  (`regrow`, `alloc`, `grow`, `room`, `load`, `block`), `Sink` (`link`,
+- `flat.rs`: `ALIGN` (see Layout), `limit`, `aligned`, `fits`, `fits_behind`, `layout`, `Buf`
+  (`copy_of`, `alloc`, `grow`, `regrow`, `Drop`, `Clone`), `erase`, `Sink` (`link`,
   `write_len`), `aim`, `Flat` and `Emit` with their impls (`data!` for numbers; `mod num`: the
   numbers of `puns::num`; `moved` for pointers), the deep copy (`write_copy`, `write_slice`),
   moves (`relocate`, `detach`, `move_elems`, `stash`, `unstash`, `shift`), the list block
@@ -757,8 +763,8 @@ Files of `src/`:
   view, `pointee_mut`; `Offset`, its impls (`offsets!` for the integers of the target, `fixed!`
   for those of `puns::num`, whose `NonZero` is the one of `puns::num`), `offset` (its layout,
   checked).
-- `region.rs`: `Region<T, A>`: `bind`, `copy_of`, constructors, `edit`, `reserve`, `as_bytes`,
-  the loaders, `Drop`, trait impls, `serde` impls.
+- `region.rs`: `Region<T, A>`: `bind`, constructors, `edit`, `reserve`, `as_bytes`, the loaders,
+  trait impls, `serde` impls.
 - `fixed.rs`: `Fixed`, its `Allocator`.
 
 Mechanics:
@@ -815,7 +821,8 @@ Mechanics:
 - No handle or `Old` sent to another thread (I9): send the `&mut Region` and edit there, or the
   `&mut [T]` of plain data.
 - No in-place reuse of freed space: compact with `Region::new(&*region)`.
-- No allocator type on handles: it is a parameter of `Region` alone; handles reach one `Buf`.
+- No allocator type on handles: it is a parameter of `Region` alone; handles reach its buffer as
+  `Buf<dyn Allocator>`.
 - No region over memory that already holds an image, edited in place: an assignment through a
   `&mut` to a type with padding writes uninitialized bytes, which would reach the `&mut [u8]` of
   the caller once the region is dropped. Load with `from_bytes_in`, a copy; a mapped image is read

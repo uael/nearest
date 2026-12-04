@@ -53,11 +53,11 @@ impl<'e, T> Raw<'e, T> {
   }
 
   /// The `me` of the region's buffer, read through this handle. Every method reads it once and
-  /// reaches the buffer only through it (I8).
+  /// reaches the buffer only through it.
   const fn buf(&self) -> *mut Buf {
-    let buf: *const Buf = ptr::from_ref(self).cast();
-    // SAFETY: a handle's address is the `Buf` of a region being edited.
-    unsafe { (*buf).me }
+    // SAFETY: a handle's address is the `Buf` of a region being edited, whose first field is
+    // `me`.
+    unsafe { ptr::from_ref(self).cast::<*mut Buf>().read() }
   }
 
   /// The handle of the `U` that is `off` bytes into the `T`.
@@ -439,7 +439,7 @@ unsafe impl<T: Flat> Emit<T> for Old<'_, T> {
   unsafe fn emit(self, sink: &mut Sink, at: usize) {
     // SAFETY: `at` is allocated for a `T`; `buf` is live while `'_` is.
     unsafe {
-      if ptr::eq(self.buf, sink.buf()) {
+      if ptr::addr_eq(self.buf, sink.buf()) {
         relocate::<T>(self.buf, self.at, at);
       } else {
         write_copy(&*(*self.buf).base().add(self.at).cast::<T>(), sink, at);

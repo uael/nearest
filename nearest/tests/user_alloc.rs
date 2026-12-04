@@ -10,13 +10,14 @@ use std::{
 
 use nearest::{Error, Fixed};
 
-/// The global allocator, but a block that grows always moves to a new one, and new bytes hold
-/// `0xa5`, not zeros: the region zeroes what it uses.
+/// The global allocator, but a block that grows always moves to a new one (as the provided
+/// methods of `Allocator` grow), and new bytes hold `0xa5`, not zeros, unless they are asked
+/// zeroed.
 #[derive(Clone, Copy, Default)]
 struct Moving;
 
-// SAFETY: every block is a block of `Global`; growing copies the bytes to a new block, and frees
-// the old one only once the new one was given.
+// SAFETY: every block is a block of `Global`; the provided methods grow a block by copying its
+// bytes to a new one, and free the old one only once the new one was given.
 unsafe impl Allocator for Moving {
   fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
     let block = Global.allocate(layout)?;
@@ -27,21 +28,6 @@ unsafe impl Allocator for Moving {
   unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
     // SAFETY: a block of `Global`, which fits `layout`.
     unsafe { Global.deallocate(block, layout) }
-  }
-  unsafe fn grow(
-    &self,
-    block: NonNull<u8>,
-    old: Layout,
-    layout: Layout,
-  ) -> Result<NonNull<[u8]>, AllocError> {
-    let new = self.allocate(layout)?;
-    // SAFETY: the old block holds `old.size()` bytes, fewer than the new one, and they are
-    // distinct blocks; then the old block is of this allocator and fits `old`.
-    unsafe {
-      block.copy_to_nonoverlapping(new.cast(), old.size());
-      self.deallocate(block, old);
-    }
-    Ok(new)
   }
 }
 
