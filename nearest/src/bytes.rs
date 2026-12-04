@@ -84,7 +84,7 @@ pub const fn view<T: Flat>(bytes: &[u8]) -> Result<&T, Error> {
 
 /// [`view`], which instantiates the stores of `T` in the storage `S`: a region in `S` instantiates
 /// them anyway, so a loader of such a region adds none.
-pub(crate) const fn view_in<T: Flat, S: Storage>(bytes: &[u8]) -> Result<&T, Error> {
+pub const fn view_in<T: Flat, S: Storage>(bytes: &[u8]) -> Result<&T, Error> {
   fits::<T>();
   // A read refuses at compile time what a build refuses: the stores of a value of `T`, which this
   // instantiates, assert at every depth where a pointer may lead (`fits_behind`). A constant
