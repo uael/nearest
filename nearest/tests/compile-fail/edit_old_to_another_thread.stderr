@@ -9,11 +9,11 @@ error[E0277]: `*mut nearest::__private::Buf` cannot be sent between threads safe
    |       required by a bound introduced by this call
    |
    = help: within `{closure@$DIR/tests/compile-fail/edit_old_to_another_thread.rs:12:13: 12:20}`, the trait `Send` is not implemented for `*mut nearest::__private::Buf`
-help: the trait `Send` is implemented for `nearest::__private::Buf`
+help: the trait `Send` is implemented for `nearest::__private::Buf<A>`
   --> src/flat.rs
    |
-   | unsafe impl Send for Buf {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^
+   | unsafe impl<A: ?Sized + Allocator + Send> Send for Buf<A> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required because it appears within the type `Old<'_, Row>`
   --> src/edit.rs
    |

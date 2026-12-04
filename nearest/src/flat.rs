@@ -121,7 +121,7 @@ unsafe impl<A: ?Sized + Allocator + Sync> Sync for Buf<A> {}
 /// `buf` as handles reach it: its allocator behind a `dyn`, whose lifetime is erased. A `Buf` is
 /// only used while its region is borrowed mutably, during which the allocator lives.
 #[expect(clippy::transmute_ptr_to_ptr, reason = "a cast cannot extend the lifetime of a `dyn`")]
-pub(crate) const fn erase<A: Allocator>(buf: *mut Buf<A>) -> *mut Buf {
+pub const fn erase<A: Allocator>(buf: *mut Buf<A>) -> *mut Buf {
   // SAFETY: the same pointer, address and vtable, of a type that differs only by a lifetime.
   unsafe { mem::transmute::<*mut Buf<dyn Allocator + '_>, *mut Buf>(buf) }
 }
@@ -211,7 +211,7 @@ impl<A: ?Sized + Allocator> Buf<A> {
   /// before.
   fn regrow(&mut self, size: usize) -> bool {
     let new = layout(size);
-    let block = if self.block.len() == 0 {
+    let block = if self.block.is_empty() {
       self.alloc.allocate_zeroed(new)
     } else {
       // SAFETY: the block is of this allocator, fits `layout(block.len())`, and is shorter.
@@ -227,7 +227,7 @@ impl<A: ?Sized + Allocator> Buf<A> {
 
 impl<A: ?Sized + Allocator> Drop for Buf<A> {
   fn drop(&mut self) {
-    if self.block.len() != 0 {
+    if !self.block.is_empty() {
       // SAFETY: the block is of this allocator, and fits `layout(block.len())`.
       unsafe { self.alloc.deallocate(self.block.cast(), layout(self.block.len())) };
     }

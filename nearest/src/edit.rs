@@ -54,6 +54,7 @@ impl<'e, T> Raw<'e, T> {
 
   /// The `me` of the region's buffer, read through this handle. Every method reads it once and
   /// reaches the buffer only through it.
+  #[expect(clippy::cast_ptr_alignment, reason = "a handle's address is the buffer, aligned for it")]
   const fn buf(&self) -> *mut Buf {
     // SAFETY: a handle's address is the `Buf` of a region being edited, whose first field is
     // `me`.
