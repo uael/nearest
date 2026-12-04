@@ -130,7 +130,9 @@ fn a_storage_shorter_than_a_growth() {
 fn a_storage_too_small() {
   let big = nearest::Region::new(Lst::new(Near::from_iter(0..16u64)));
   let small = || [MaybeUninit::<Word>::uninit(); 8];
-  fails(|| drop(nearest::Region::new_in(&*big, small())));
+  fails(|| {
+    let _ = nearest::Region::new_in(&*big, small());
+  });
   let bytes = big.as_bytes().unwrap();
   assert_eq!(
     nearest::Region::<Lst<u64>, _>::from_bytes_in(bytes, small()).err(),
@@ -138,8 +140,7 @@ fn a_storage_too_small() {
   );
   fails(|| {
     // SAFETY: the bytes come from `as_bytes` of a region of the same type that was not edited.
-    let r = unsafe { nearest::Region::<Lst<u64>, _>::from_bytes_unchecked_in(bytes, small()) };
-    drop(r);
+    let _ = unsafe { nearest::Region::<Lst<u64>, _>::from_bytes_unchecked_in(bytes, small()) };
   });
 }
 

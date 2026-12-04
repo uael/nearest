@@ -51,7 +51,9 @@ fn build_edit_move_and_load() {
   // A valid image larger than the buffer is an error, not a panic.
   let tiny = [MaybeUninit::<Word>::uninit(); 4];
   assert_eq!(Region::<Msg, _>::from_bytes_in(image, tiny).err(), Some(Error::Alloc));
-  let build = std::panic::AssertUnwindSafe(|| drop(Region::new_in(&*moved, tiny)));
+  let build = std::panic::AssertUnwindSafe(|| {
+    let _ = Region::new_in(&*moved, tiny);
+  });
   assert!(std::panic::catch_unwind(build).is_err());
 }
 

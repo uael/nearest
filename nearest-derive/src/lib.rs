@@ -178,39 +178,34 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
       }
     }
   };
-  // A constructor: the builder `bname` of its parameters, its fields named as `members` says, or
+  // A constructor: the builder `bname` of its parameters, named after its fields if `named`, or
   // in order. A field written `Near<..>` takes what `Pointer` says: for `Near<X>` (or
   // `Near<X, O>`) a builder of `X`, whose pointee is allocated. A field marked `#[flat(into)]`
   // takes `impl Into<FieldType>`.
-  let ctor = |fname: Ident,
-              doc: String,
-              fields: &Fields,
-              into: &[bool],
-              (bname, members): (&Ident, Option<&[Member]>)| {
-    let params: Vec<_> = (fields.iter().enumerate())
-      .map(|(i, f)| {
-        f.ident.clone().unwrap_or_else(|| Ident::new(&format!("f{i}"), Span::mixed_site()))
-      })
-      .collect();
-    let ptys = (fields.iter().zip(&params).zip(into)).map(|((f, p), into)| {
-      let bound = param(f, *into, p).0;
-      quote!(impl #bound)
-    });
-    let body = members.map_or_else(
-      || quote!(#bname(#(#params),*)),
-      |members| quote!(#bname { #(#members: #params),* }),
-    );
-    // One parameter per field is the point of a constructor.
-    let lint = (params.len() > 7).then(|| quote!(#[allow(clippy::too_many_arguments)]));
-    quote! {
-      #[doc = #doc]
-      #lint
-      #vis fn #fname(#(#params: #ptys),*) -> impl ::nearest::Emit<Self> {
-        #np::fits::<Self>();
-        #body
+  let ctor =
+    |fname: Ident, doc: String, fields: &Fields, into: &[bool], (bname, named): (&Ident, bool)| {
+      let params: Vec<_> = (fields.iter().enumerate())
+        .map(|(i, f)| {
+          f.ident.clone().unwrap_or_else(|| Ident::new(&format!("f{i}"), Span::mixed_site()))
+        })
+        .collect();
+      let ptys = (fields.iter().zip(&params).zip(into)).map(|((f, p), into)| {
+        let bound = param(f, *into, p).0;
+        quote!(impl #bound)
+      });
+      // The parameters of named fields have the names of the fields.
+      let body = if named { quote!(#bname { #(#params),* }) } else { quote!(#bname(#(#params),*)) };
+      // One parameter per field is the point of a constructor.
+      let lint = (params.len() > 7).then(|| quote!(#[allow(clippy::too_many_arguments)]));
+      quote! {
+        #[doc = #doc]
+        #lint
+        #vis fn #fname(#(#params: #ptys),*) -> impl ::nearest::Emit<Self> {
+          #np::fits::<Self>();
+          #body
+        }
       }
-    }
-  };
+    };
   // A method of a handle whose `.0` is the `Raw` of the value, returning a field's handle.
   let field_method = |f: &Field, i: usize, fvis: TokenStream, off: &TokenStream| {
     let mname = match &f.ident {
@@ -279,7 +274,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
       let members: Vec<Member> = s.fields.members().collect();
       if !s.fields.is_empty() {
         let doc = format!("Builds a `{name}` from its fields, in declaration order.");
-        let named = matches!(s.fields, Fields::Named(_)).then_some(&members[..]);
+        let named = matches!(s.fields, Fields::Named(_));
         ctors.push(ctor(format_ident!("new"), doc, &s.fields, &into[0], (&init_name, named)));
         init = Some(init_struct(&s.fields, &into[0]));
       }
@@ -425,7 +420,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
           tag_emit,
           &offs,
         ));
-        ctors.push(ctor(cname, doc, &v.fields, &into[i], (&bname, None)));
+        ctors.push(ctor(cname, doc, &v.fields, &into[i], (&bname, false)));
         // Tells the dead-code lint that the variant is built, by the constructor.
         built.push(quote!(let _ = |#(#binds),*| Self::#vname #pat;));
         if let ([ty], [off]) = (&tys[..], &offs[..]) {
