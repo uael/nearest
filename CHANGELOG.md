@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0](https://github.com/uael/nearest/compare/v0.8.1...v0.9.0) - 2026-12-05
+
+### Added
+
+- [**breaking**] a region keeps its bytes in a Storage, and handles are generic over it ([#69](https://github.com/uael/nearest/pull/69))
+- [**breaking**] pointers are eager aims of puns, which checks their pointees ([#68](https://github.com/uael/nearest/pull/68))
+- [**breaking**] pointers are scalars that a pun never makes, on puns 0.2 ([#66](https://github.com/uael/nearest/pull/66))
+
 ## [0.8.1](https://github.com/uael/nearest/compare/v0.8.0...v0.8.1) - 2026-11-18
 
 ### Fixed
