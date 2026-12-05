@@ -3,7 +3,7 @@
 #![expect(clippy::many_single_char_names, reason = "short names for regions and models")]
 
 /// The allocator of every region: the global one.
-type Store = std::alloc::Global;
+type Store = nearest::Buf<std::alloc::Global>;
 
 include!("common/integration.rs");
 

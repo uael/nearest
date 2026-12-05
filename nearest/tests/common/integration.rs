@@ -7,8 +7,8 @@ use std::{
 
 use nearest::{Edit, Emit, Flat, Near, flat};
 
-/// A region in the allocator under test, `Store`: the global allocator (`integration.rs`), or an
-/// allocator written in the test (`user_alloc.rs`).
+/// A region in the storage under test, `Store`: a block of the global allocator
+/// (`integration.rs`), or of an allocator written in the test (`user_alloc.rs`).
 type Region<T> = nearest::Region<T, Store>;
 
 /// A new region holding `value`, in a new `Store`.
@@ -214,7 +214,7 @@ mod private {
     }
   }
 
-  pub fn rename(m: &mut nearest::Edit<Mixed>, to: &str) {
+  pub fn rename(m: &mut nearest::Edit<Mixed, super::Store>, to: &str) {
     m.hidden().set(to);
   }
 }
@@ -972,11 +972,11 @@ fn moves_in_a_tree() {
 }
 
 /// Helper functions name the edit's lifetime to return handles and moved values.
-fn first<'a, 'e>(b: &'a mut Edit<'e, Block>) -> &'a mut Edit<'e, Inst> {
+fn first<'a, 'e>(b: &'a mut Edit<'e, Block, Store>) -> &'a mut Edit<'e, Inst, Store> {
   b.insts().at(0)
 }
 
-fn pop<'e>(list: &mut Edit<'e, Near<[Inst]>>) -> nearest::Old<'e, Inst> {
+fn pop<'e>(list: &mut Edit<'e, Near<[Inst]>, Store>) -> nearest::Old<'e, Inst, Store> {
   list.remove(0)
 }
 
@@ -1046,7 +1046,7 @@ struct Boom;
 
 // SAFETY: never returns.
 unsafe impl<T: Flat> Emit<T> for Boom {
-  unsafe fn emit(self, _: &mut nearest::__private::Sink, _: usize) {
+  unsafe fn emit<S: nearest::Storage>(self, _: &mut nearest::__private::Sink<S>, _: usize) {
     panic!("boom")
   }
 }
@@ -1461,7 +1461,7 @@ fn malformed_images_are_rejected() {
   assert_eq!(err.to_string(), "invalid region bytes: value does not have the size of the target type");
   let _: &dyn std::error::Error = &err;
   assert_eq!(format!("{err:?}"), "Invalid(Size)");
-  assert_eq!(nearest::Error::Alloc.to_string(), "the allocator did not give the block of the region");
+  assert_eq!(nearest::Error::Alloc.to_string(), "the storage did not give the bytes of the region");
 }
 
 #[test]
@@ -1661,7 +1661,7 @@ fn item_model(i: &Item) -> MItem {
 }
 
 /// Writes `m` with a handle: the item, then its label.
-fn put_item(h: &mut Edit<Item>, m: &MItem) {
+fn put_item(h: &mut Edit<Item, Store>, m: &MItem) {
   h.set(Item::new(m.tag, &m.vals[..], None));
   if let Some((n, t)) = &m.label {
     h.label().insert(Label::new(*n, t.as_str()));
@@ -1684,7 +1684,10 @@ fn walk(m: &mut MDoc, depth: usize) -> &mut MDoc {
   if depth == 0 { m } else { walk(m.next.as_mut().unwrap(), depth - 1) }
 }
 
-fn walk_edit<'a, 'e>(e: &'a mut Edit<'e, Doc>, depth: usize) -> &'a mut Edit<'e, Doc> {
+fn walk_edit<'a, 'e>(
+  e: &'a mut Edit<'e, Doc, Store>,
+  depth: usize,
+) -> &'a mut Edit<'e, Doc, Store> {
   if depth == 0 { e } else { walk_edit(e.next().as_mut().unwrap(), depth - 1) }
 }
 
@@ -2033,7 +2036,7 @@ mod update {
 
   use nearest::{Edit, Near, Old, flat};
 
-  use super::{Expr, ExprMut, Region, region, show};
+  use super::{Expr, ExprMut, Region, Store, region, show};
 
   #[flat]
   struct Node {
@@ -2048,7 +2051,7 @@ mod update {
   }
 
   /// Wraps every literal in a negation, in place.
-  fn negate_literals(e: &mut Edit<Expr>) {
+  fn negate_literals(e: &mut Edit<Expr, Store>) {
     match e.as_mut() {
       ExprMut::Lit(_) => e.update(Expr::neg),
       ExprMut::Neg(x) => negate_literals(x),
@@ -2096,7 +2099,7 @@ mod update {
   }
 
   /// While a panic unwinds, copies the kept value into another region.
-  struct CopyOut<'s, 'a>(&'s mut Region<Expr>, &'s Cell<Option<Old<'a, Expr>>>);
+  struct CopyOut<'s, 'a>(&'s mut Region<Expr>, &'s Cell<Option<Old<'a, Expr, Store>>>);
 
   impl Drop for CopyOut<'_, '_> {
     fn drop(&mut self) {

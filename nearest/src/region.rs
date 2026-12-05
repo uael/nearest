@@ -2,11 +2,13 @@
 use alloc::alloc::Global;
 #[cfg(feature = "serde")]
 use alloc::vec::Vec;
-use core::{alloc::Allocator, fmt, marker::PhantomData, ops::Deref, slice};
+use core::{fmt, marker::PhantomData, ops::Deref, slice};
 
+#[cfg(feature = "alloc")]
+use crate::Buf;
 use crate::{
-  Emit, Error, Flat,
-  flat::{Buf, Sink, fits, limit},
+  Emit, Error, Flat, Storage,
+  flat::{Bump, Sink, fits, limit},
 };
 
 /// One buffer holding a `T` at byte 0 and everything it points to.
@@ -15,12 +17,12 @@ use crate::{
 /// changes it in place; [`as_bytes`](Self::as_bytes) and [`from_bytes`](Self::from_bytes) save
 /// and load it.
 ///
-/// The buffer is one block of the allocator `A`, aligned to 8 bytes on every target: by default,
-/// with `alloc`, the global allocator, and [`Fixed`](crate::Fixed) over a buffer of your own,
-/// without a heap. The block grows as needed, up to the limit of `T` (2 GiB with the default
-/// pointers; see [`Offset`](crate::Offset)), and a growth that the allocator refuses panics. A
-/// region in another allocator is built with [`new_in`](Self::new_in) or loaded with
-/// [`from_bytes_in`](Self::from_bytes_in); everything else is the same for all.
+/// The bytes are those of the [`Storage`] `S`, aligned to 8 bytes on every target: by default,
+/// with `alloc`, a block of the global allocator, [`Buf<Global>`](crate::Buf); an array or a
+/// slice of yours holds them without a heap. They grow as needed, up to the limit of `T` (2 GiB
+/// with the default pointers; see [`Offset`](crate::Offset)), and a growth that the storage
+/// refuses panics. A region in another storage is built with [`new_in`](Self::new_in) or loaded
+/// with [`from_bytes_in`](Self::from_bytes_in); everything else is the same for all.
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -36,39 +38,11 @@ use crate::{
 /// ```
 pub struct Region<
   T,
-  #[cfg(feature = "alloc")] A: Allocator = Global,
-  #[cfg(not(feature = "alloc"))] A: Allocator,
+  #[cfg(feature = "alloc")] S: Storage = Buf<Global>,
+  #[cfg(not(feature = "alloc"))] S: Storage,
 > {
-  buf: Buf,
-  alloc: A,
+  bump: Bump<S>,
   _t: PhantomData<T>,
-}
-
-impl<T, A: Allocator> Region<T, A> {
-  /// An empty region with no block, of at most `max` bytes, the limit of `T`.
-  const fn empty(alloc: A, max: usize) -> Self {
-    Self { buf: Buf::new::<A>(max), alloc, _t: PhantomData }
-  }
-
-  /// Writes into the buffer where the region is now: the address of its allocator, which moves
-  /// with the region, and of the buffer itself, through which an edit reaches it (I8). Every use
-  /// of the buffer through `&mut self` that may grow it starts here.
-  const fn bind(&mut self) {
-    self.buf.alloc = (&raw const self.alloc).cast();
-    self.buf.me = &raw mut self.buf;
-  }
-
-  /// A region of at most `max` bytes in `alloc` holding a copy of the `len` bytes at `src`, or
-  /// `None` if the allocator does not give a block for them.
-  ///
-  /// # Safety
-  /// `src` is valid for reading `len` bytes, outside a new block, and `len <= max`.
-  unsafe fn copy_of(alloc: A, max: usize, src: *const u8, len: usize) -> Option<Self> {
-    let mut r = Self::empty(alloc, max);
-    r.bind();
-    // SAFETY: the buffer was just bound and is empty; `src` is not in it.
-    unsafe { r.buf.load(src, len) }.then_some(r)
-  }
 }
 
 #[cfg(feature = "alloc")]
@@ -89,7 +63,7 @@ impl<T: Flat> Region<T> {
   /// assert_eq!(compact.byte_len(), r.byte_len());
   /// ```
   pub fn new(value: impl Emit<T>) -> Self {
-    Self::new_in(value, Global)
+    Self::new_in(value, Buf::new(Global))
   }
 
   /// The region whose image is `bytes`, on the heap: [`from_bytes_in`](Self::from_bytes_in)
@@ -112,37 +86,35 @@ impl<T: Flat> Region<T> {
   /// # Errors
   /// As for [`from_bytes_in`](Self::from_bytes_in).
   pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-    Self::from_bytes_in(bytes, Global)
+    Self::from_bytes_in(bytes, Buf::new(Global))
   }
 }
 
-impl<T: Flat, A: Allocator> Region<T, A> {
-  /// A new region holding `value`, in a block of `alloc`: [`new`](Region::new) for any
-  /// allocator.
+impl<T: Flat, S: Storage> Region<T, S> {
+  /// A new region holding `value`, in `storage`: [`new`](Region::new) for any storage. The
+  /// region zeroes the bytes of the storage as it uses them.
   ///
   /// ```
   /// use core::mem::MaybeUninit;
   ///
-  /// use nearest::{Fixed, Near, Region, flat};
+  /// use nearest::{Near, Region, Word, flat};
   ///
   /// #[flat]
   /// struct Msg { id: u8, body: Near<str> }
   ///
-  /// // 64 bytes on the stack.
-  /// let mut bytes = [MaybeUninit::uninit(); 64];
-  /// let mut r = Region::new_in(Msg::new(1, "hi"), Fixed::new(&mut bytes));
+  /// // 64 bytes in the region, on the stack.
+  /// let mut r = Region::new_in(Msg::new(1, "hi"), [MaybeUninit::<Word>::uninit(); 8]);
   /// r.edit().body().set("hello");
   /// assert_eq!(&*r.body, "hello");
   /// ```
   ///
   /// # Panics
-  /// If the allocator does not give the block.
-  pub fn new_in(value: impl Emit<T>, alloc: A) -> Self {
+  /// If the storage does not give the bytes.
+  pub fn new_in(value: impl Emit<T>, storage: S) -> Self {
     fits::<T>();
-    let mut r = Self::empty(alloc, limit::<T>());
-    r.bind();
-    // SAFETY: the buffer is bound, live during the call and only reached through the sink.
-    let mut sink = unsafe { Sink::new(&raw mut r.buf) };
+    let mut r = Self { bump: Bump::new(storage, limit::<T>()), _t: PhantomData };
+    // SAFETY: the region is live during the call, and only reached through the sink.
+    let mut sink = unsafe { Sink::new(r.bump.bind()) };
     let at = sink.alloc(size_of::<T>(), align_of::<T>());
     // SAFETY: `at` was just allocated for a `T`.
     unsafe { value.emit(&mut sink, at) };
@@ -169,15 +141,15 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   /// b.name().set("entry");
   /// assert_eq!((r.id, &r.insts[..], &*r.name), (7, &[1, 3, 4][..], "entry"));
   /// ```
-  pub fn edit(&mut self) -> T::Ref<'_, '_> {
+  pub fn edit(&mut self) -> T::Ref<'_, '_, S> {
     fits::<T>();
-    self.bind();
-    // SAFETY: the root is a `T` at byte 0, the buffer is bound, the region is borrowed for the
-    // edit, and every access of the edit goes through `me` (I8).
-    T::reference(unsafe { T::edit(self.buf.me, 0) })
+    let me = self.bump.bind();
+    // SAFETY: the root is a `T` at byte 0, the region is borrowed for the edit, and every access
+    // of the edit goes through `me`.
+    T::reference(unsafe { T::edit(me, 0) })
   }
 
-  /// Makes room for `bytes` more bytes: the block does not grow until the region holds more.
+  /// Makes room for `bytes` more bytes: the storage does not grow until the region holds more.
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -194,12 +166,10 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   /// ```
   ///
   /// # Panics
-  /// If the region would exceed its limit, or the allocator does not give the block.
+  /// If the region would exceed its limit, or the storage does not give the bytes.
   pub fn reserve(&mut self, bytes: usize) {
-    self.bind();
-    let end = self.buf.len().saturating_add(bytes);
-    // SAFETY: the buffer is bound, and only reached through it during the call.
-    unsafe { self.buf.room(end, end) };
+    let end = self.bump.len().saturating_add(bytes);
+    self.bump.grow(end, end);
   }
 
   /// The bytes in use, borrowed: the value, what it reaches, and what edits left behind. `None`
@@ -234,10 +204,10 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   #[must_use]
   pub fn as_bytes(&self) -> Option<&[u8]> {
     // SAFETY: the bytes in use are in the block, initialized while `init` holds.
-    self.buf.init.then(|| unsafe { slice::from_raw_parts(self.buf.base(), self.buf.len()) })
+    self.bump.init.then(|| unsafe { slice::from_raw_parts(self.bump.base(), self.bump.len()) })
   }
 
-  /// The region whose image is `bytes`, which may have any alignment, in a block of `alloc`: the
+  /// The region whose image is `bytes`, which may have any alignment, in `storage`: the
   /// bytes are copied as they are, to an address aligned as a region is, then checked there as
   /// [`view`](crate::view) checks them. Nothing is rearranged: edits append after the image. The
   /// check of `puns` requires the pointees in the order of a copy, so that each is reached by
@@ -248,39 +218,38 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   ///
   /// # Errors
   /// In this order: [`Error::Invalid`] with [`puns::Error::Size`] for fewer bytes than a `T` or
-  /// more than the limit of `T`, [`Error::Alloc`] if the allocator does not give a block for
+  /// more than the limit of `T`, [`Error::Alloc`] if the storage does not give the bytes for
   /// them, and [`Error::Invalid`] with what `puns` found if the copy is not the image of a valid
   /// `T` in the order of a copy, or with [`puns::Error::Limit`] where its check stops, as
   /// [`view`](crate::view#errors) says.
-  pub fn from_bytes_in(bytes: &[u8], alloc: A) -> Result<Self, Error> {
+  pub fn from_bytes_in(bytes: &[u8], storage: S) -> Result<Self, Error> {
     fits::<T>();
     if bytes.len() < size_of::<T>() || bytes.len() > limit::<T>() {
       return Err(Error::Invalid(puns::Error::Size));
     }
     // SAFETY: `bytes` is not in a new block, and within the limit.
-    let r = unsafe { Self::copy_of(alloc, limit::<T>(), bytes.as_ptr(), bytes.len()) };
-    let r = r.ok_or(Error::Alloc)?;
+    let bump = unsafe { Bump::copy_of(storage, limit::<T>(), bytes.as_ptr(), bytes.len()) };
+    let r = Self { bump: bump.ok_or(Error::Alloc)?, _t: PhantomData };
     // SAFETY: the bytes in use are the copy, initialized.
-    let image = unsafe { slice::from_raw_parts(r.buf.base(), r.buf.len()) };
-    crate::view::<T>(image)?;
+    let image = unsafe { slice::from_raw_parts(r.bump.base(), r.bump.len()) };
+    crate::bytes::view_in::<T, S>(image)?;
     Ok(r)
   }
 
-  /// The region whose bytes are a copy of `bytes`, in a block of `alloc`, which are trusted, or
+  /// The region whose bytes are a copy of `bytes`, in `storage`, which are trusted, or
   /// that the caller checked itself: nothing is checked, and nothing is copied but the bytes.
   ///
   /// ```
-  /// use std::alloc::Global;
-  ///
-  /// use nearest::{Near, Region, flat};
+  /// use nearest::{Buf, Near, Region, flat};
   ///
   /// #[flat]
   /// struct Msg { id: u8, body: Near<str> }
   ///
   /// let r = Region::new(Msg::new(1, "hi"));
-  /// assert!(nearest::view::<Msg>(r.as_bytes().unwrap()).is_ok());
+  /// let bytes = r.as_bytes().unwrap();
+  /// assert!(nearest::view::<Msg>(bytes).is_ok());
   /// // SAFETY: `from_bytes_in` accepts the bytes that `view` accepts, in this build.
-  /// let back = unsafe { Region::<Msg>::from_bytes_unchecked_in(r.as_bytes().unwrap(), Global) };
+  /// let back = unsafe { Region::<Msg>::from_bytes_unchecked_in(bytes, Buf::default()) };
   /// assert_eq!((back.id, &*back.body), (1, "hi"));
   /// ```
   ///
@@ -293,18 +262,18 @@ impl<T: Flat, A: Allocator> Region<T, A> {
   /// same layout of `T`. The bytes of [`as_bytes`](Self::as_bytes) may not be: see there.
   ///
   /// # Panics
-  /// If the allocator does not give a block for them.
+  /// If the storage does not give the bytes for them.
   #[must_use]
-  pub unsafe fn from_bytes_unchecked_in(bytes: &[u8], alloc: A) -> Self {
+  pub unsafe fn from_bytes_unchecked_in(bytes: &[u8], storage: S) -> Self {
     fits::<T>();
     assert!(bytes.len() <= limit::<T>(), "region exceeds what its pointers reach");
     // SAFETY: `bytes` is not in a new block, and within the limit.
-    let r = unsafe { Self::copy_of(alloc, limit::<T>(), bytes.as_ptr(), bytes.len()) };
-    r.expect("region exceeds what its allocator gives")
+    let bump = unsafe { Bump::copy_of(storage, limit::<T>(), bytes.as_ptr(), bytes.len()) };
+    Self { bump: bump.expect("region exceeds what its storage gives"), _t: PhantomData }
   }
 }
 
-impl<T, A: Allocator> Region<T, A> {
+impl<T, S: Storage> Region<T, S> {
   /// Bytes in use, including those no longer reachable after edits.
   ///
   /// ```
@@ -314,11 +283,11 @@ impl<T, A: Allocator> Region<T, A> {
   /// ```
   #[must_use]
   pub const fn byte_len(&self) -> usize {
-    self.buf.len()
+    self.bump.len()
   }
 }
 
-impl<T, A: Allocator> Deref for Region<T, A> {
+impl<T, S: Storage> Deref for Region<T, S> {
   type Target = T;
   fn deref(&self) -> &T {
     // SAFETY: a region holds a `T` at byte 0 of its block, aligned to 8, so for `T`, which is
@@ -327,31 +296,20 @@ impl<T, A: Allocator> Deref for Region<T, A> {
     // made by unsafe code" in `puns::InPlace`): every `Near` of the value leads to a valid
     // pointee in the block, which its writers put there, and which is not written while the
     // region is borrowed, and the reference has the provenance of the block.
-    unsafe { &*self.buf.base().cast() }
+    unsafe { &*self.bump.base().cast() }
   }
 }
 
-impl<T, A: Allocator> Drop for Region<T, A> {
-  fn drop(&mut self) {
-    if let Some((block, layout)) = self.buf.block() {
-      // SAFETY: the block is of this allocator, and fits `layout`.
-      unsafe { self.alloc.deallocate(block, layout) };
-    }
-  }
-}
-
-impl<T, A: Allocator + Clone> Clone for Region<T, A> {
+/// A copy of the storage, with its bytes: for a [`Buf`](crate::Buf), all of its block, which may
+/// be twice the bytes in use, or what [`reserve`](Region::reserve) made room for.
+/// `Region::new_in(&*r, storage)` is a copy of what is reachable only.
+impl<T, S: Storage + Clone> Clone for Region<T, S> {
   fn clone(&self) -> Self {
-    let (base, len) = (self.buf.base(), self.buf.len());
-    // SAFETY: the bytes in use are in the block of `self`, not in a new one, within the limit.
-    let r = unsafe { Self::copy_of(self.alloc.clone(), self.buf.max(), base, len) };
-    let mut r = r.expect("region exceeds what its allocator gives");
-    (r.buf.init, r.buf.loaded) = (self.buf.init, self.buf.loaded);
-    r
+    Self { bump: self.bump.clone(), _t: PhantomData }
   }
 }
 
-impl<T: fmt::Debug, A: Allocator> fmt::Debug for Region<T, A> {
+impl<T: fmt::Debug, S: Storage> fmt::Debug for Region<T, S> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     (**self).fmt(f)
   }
@@ -364,23 +322,23 @@ impl<T: fmt::Debug, A: Allocator> fmt::Debug for Region<T, A> {
 ///
 /// assert_eq!(Region::new(7u32).to_string(), "7");
 /// ```
-impl<T: fmt::Display, A: Allocator> fmt::Display for Region<T, A> {
+impl<T: fmt::Display, S: Storage> fmt::Display for Region<T, S> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     fmt::Display::fmt(&**self, f)
   }
 }
 
-impl<T: PartialEq, A: Allocator> PartialEq for Region<T, A> {
+impl<T: PartialEq, S: Storage> PartialEq for Region<T, S> {
   fn eq(&self, other: &Self) -> bool {
     **self == **other
   }
 }
 
-impl<T: Eq, A: Allocator> Eq for Region<T, A> {}
+impl<T: Eq, S: Storage> Eq for Region<T, S> {}
 
-// A region owns its value in a block of its own, which does not move with it. Nothing pinned
-// outlives a borrow of the region.
-impl<T, A: Allocator + Unpin> Unpin for Region<T, A> {}
+// Nothing pinned outlives a borrow of the region, and its pointers are relative, so its bytes may
+// move with it.
+impl<T, S: Storage + Unpin> Unpin for Region<T, S> {}
 
 /// With the `serde` feature: a region is its bytes, written with `serialize_bytes`: those of
 /// [`as_bytes`](Region::as_bytes) if they load back as the region, or else those of a copy. If the
@@ -404,17 +362,17 @@ impl<T, A: Allocator + Unpin> Unpin for Region<T, A> {}
 /// # Ok::<(), serde_json::Error>(())
 /// ```
 #[cfg(feature = "serde")]
-impl<T: Flat, A: Allocator> ::serde::Serialize for Region<T, A> {
+impl<T: Flat, S: Storage> ::serde::Serialize for Region<T, S> {
   fn serialize<Z: ::serde::Serializer>(&self, serializer: Z) -> Result<Z::Ok, Z::Error> {
     if let Some(bytes) = self.as_bytes()
-      && crate::view::<T>(bytes).is_ok()
+      && crate::bytes::view_in::<T, S>(bytes).is_ok()
     {
       return serializer.serialize_bytes(bytes);
     }
     // A copy has its bytes, in the order of a copy.
     let copy = Region::<T>::new(&**self);
     let bytes = copy.as_bytes().unwrap_or_default();
-    if let Err(error) = crate::view::<T>(bytes) {
+    if let Err(error) = crate::bytes::view_in::<T, Buf<Global>>(bytes) {
       return Err(::serde::ser::Error::custom(error));
     }
     serializer.serialize_bytes(bytes)
@@ -426,22 +384,22 @@ impl<T: Flat, A: Allocator> ::serde::Serialize for Region<T, A> {
 /// deserializer. Bytes are accepted borrowed, owned, or as a sequence of `u8` (as JSON writes
 /// them).
 #[cfg(feature = "serde")]
-impl<'de, T: Flat, A: Allocator + Default> ::serde::Deserialize<'de> for Region<T, A> {
+impl<'de, T: Flat, S: Storage + Default> ::serde::Deserialize<'de> for Region<T, S> {
   fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     use ::serde::de::{self, SeqAccess, Visitor};
 
     /// Builds the region from what the format gives.
-    struct Bytes<T, A>(PhantomData<(T, A)>);
+    struct Bytes<T, S>(PhantomData<(T, S)>);
 
-    impl<'de, T: Flat, A: Allocator + Default> Visitor<'de> for Bytes<T, A> {
-      type Value = Region<T, A>;
+    impl<'de, T: Flat, S: Storage + Default> Visitor<'de> for Bytes<T, S> {
+      type Value = Region<T, S>;
 
       fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("the bytes of a region")
       }
 
       fn visit_bytes<E: de::Error>(self, bytes: &[u8]) -> Result<Self::Value, E> {
-        Region::from_bytes_in(bytes, A::default()).map_err(E::custom)
+        Region::from_bytes_in(bytes, S::default()).map_err(E::custom)
       }
 
       fn visit_seq<Q: SeqAccess<'de>>(self, mut seq: Q) -> Result<Self::Value, Q::Error> {
@@ -466,5 +424,5 @@ const _: () = {
   send_sync_unpin::<Region<u64>>();
   #[cfg(feature = "alloc")]
   send_sync_unpin::<Region<crate::Near<[u64]>>>();
-  send_unpin::<Region<crate::Near<[u64]>, crate::Fixed<'static>>>();
+  send_unpin::<Region<crate::Near<[u64]>, &'static mut [core::mem::MaybeUninit<crate::Word>]>>();
 };

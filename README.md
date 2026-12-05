@@ -86,13 +86,13 @@ if let ExprMut::Neg(x) = e.as_mut() && let ExprMut::Add(args) = x.as_mut() {
 | Item | |
 |---|---|
 | `#[flat]` | makes a struct or enum storable; generates constructors and the handle |
-| `Region<T, A = Global>` | the buffer, a block of an allocator: `new`, `new_in`, `edit`, `reserve`, `as_bytes`, `from_bytes`, `from_bytes_in`, `byte_len`; `unsafe` `from_bytes_unchecked_in` |
+| `Region<T, S = Buf<Global>>` | the value and its pointees in the bytes of a storage: `new`, `new_in`, `edit`, `reserve`, `as_bytes`, `from_bytes`, `from_bytes_in`, `byte_len`; `unsafe` `from_bytes_unchecked_in` |
 | `view` | a `const` function: the value at the start of a slice, checked and read in place; `unsafe` `view_unchecked` |
-| `Fixed<'a>` | an allocator over a buffer that it borrows, without a heap |
+| `Storage` | the bytes of a region (an `unsafe` trait): `Buf<A>`, a block of an allocator; an array or a slice of `MaybeUninit<Word>` |
 | `Near<T, O = i32>` | the pointer; builders `Near::new(e)` and `Near::from_iter(iter)`; `as_pin_mut`, `iter_pin_mut` in a pinned view |
 | `Offset` | the integer a `Near` keeps its distance in: `i16`, `i32`, `i64`, `i32le`.. of `puns::num`, or a type of yours (an `unsafe` trait) |
 | `puns` | the crate [`puns`](https://docs.rs/puns), re-exported: its layouts check the values of a region; `num` has numbers of a fixed byte order |
-| `Edit<'e, T>` | the handle of a place holding a `T` during the edit `'e`, always behind `&mut` |
+| `Edit<'e, T, S = Buf<Global>>` | the handle of a place holding a `T` during the edit `'e`, always behind `&mut` |
 | `ListEdit<'e, T>` | the handle of a `Near<[T]>`: `push`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at`, `set`, `replace`, `update`, `iter_pin_mut` |
 | `OptionEdit<'e, T>` | the handle of an `Option<Near<T>>`: `as_mut`, `insert`, `take`, `set`, `replace`, `update` |
 | `StrEdit<'e>` | the handle of a `Near<str>`: `set`, `replace`, `update` |
@@ -225,26 +225,26 @@ that yields more than its size hint: before saving bytes that must load back as 
 them with `view`, or save a copy, `Region::new(&*r)`, which is in that order and holds only what
 is reachable. Every loader returns
 `Result<_, Error>`: `Error::Invalid` says what `puns` found, and `Error::Alloc` that the
-allocator did not give a block for the bytes. For bytes you trust, or check yourself,
+storage did not give the bytes. For bytes you trust, or check yourself,
 `from_bytes_unchecked_in` and `view_unchecked` skip the check and are `unsafe`. An offset or a
 length is valid only as its `Offset` writes it: an `i64` that does not fit `isize` on a 32-bit
 target is invalid. The bytes hold the layout of the target, its values in the byte order of their
 types, and distances and lengths as their `Offset` writes them: native-endian for `i16`, `i32`
 and `i64`, or as their names say for the offsets of `puns::num`.
 
-## Allocators
+## Storage
 
-A region keeps its buffer in one block of an allocator, aligned to 8 bytes on every target.
-`Region<T>` is in the global allocator, where it grows as needed (`reserve` makes room up front);
-`Fixed` is an allocator over a buffer of yours, with no heap, and growing past it panics
-(`from_bytes_in` returns an error). Any other `Allocator` works the same. A region in any
-allocator is built with `new_in`, or loaded with `from_bytes_in`; everything else is the same.
+A region keeps its bytes in a `Storage`, aligned to 8 bytes on every target. `Region<T>` is in a
+block of the global allocator, `Buf<Global>`, where it grows as needed (`reserve` makes room up
+front); `Buf` takes any other `Allocator`. An array of `MaybeUninit<Word>`, eight bytes aligned to
+8, keeps the bytes in the region itself, which moves them with it, and a slice of them in a buffer
+of yours, with no heap; growing past it panics (`from_bytes_in` returns an error). A region in any
+storage is built with `new_in`, or loaded with `from_bytes_in`; everything else is the same.
 
 ```rust
-let mut bytes = [MaybeUninit::uninit(); 256];
-let mut r = Region::new_in(Block::new(0, (), None), Fixed::new(&mut bytes));
+let mut r = Region::new_in(Block::new(0, (), None), [MaybeUninit::<Word>::uninit(); 32]);
 r.edit().insts().push(Inst::new(1, ()));
-let moved = r;                                       // the block stays in `bytes`
+let moved = r;                                       // its bytes move with it
 ```
 
 ## Safety model
@@ -255,8 +255,8 @@ let moved = r;                                       // the block stays in `byte
 - A region is a tree: builders make fresh pointees, `&T` copies, and the only moves are `Old`
   (used at most once) and list operations. Bytes that are no longer reachable are never
   written again, so an `Old` stays intact for as long as the edit lasts.
-- A handle holds a position, not an address, so it stays valid when the buffer grows. Every
-  access of an edit goes through one pointer stored in the region's buffer.
+- A handle holds a position, not an address, so it stays valid when the bytes grow. Every
+  access of an edit goes through one pointer that the edit stores in the region.
 - Handles and `Old` are neither `Send` nor `Sync`: an edit stays on one thread.
 - A panic leaves every place either unchanged or holding its complete new value.
 - No pointer is made from an integer. Miri runs the tests with Tree Borrows and strict
@@ -265,7 +265,7 @@ let moved = r;                                       // the block stays in `byte
 Stored types must be aligned to at most 8 bytes, on every target, and have non-zero size and no
 drop glue (checked at compile time). Miri runs the tests on x86-64, on `i686` (32 bits) and on
 `s390x` (big-endian). A region holds at most what the pointers of its root reach (2 GiB by
-default), or what its allocator gives. The specification is
+default), or what its storage gives. The specification is
 [`nearest/CLAUDE.md`](nearest/CLAUDE.md).
 
 ## Getting started
@@ -277,9 +277,9 @@ Stable Rust (1.100 or later, for `core::alloc::Allocator`), `#![no_std]`, no dep
 cargo add nearest
 ```
 
-The default feature `alloc` provides the global allocator as the default of `Region<T>`. Without
-it (`default-features = false`) the crate needs no heap: a region names its allocator, such as
-`Fixed`. Every loader is available, since checking takes no memory.
+The default feature `alloc` provides `Buf<Global>` as the default storage of `Region<T>`. Without
+it (`default-features = false`) the crate needs no heap: a region names its storage, such as an
+array. Every loader is available, since checking takes no memory.
 
 The opt-in feature `serde` (with `alloc`) makes a `Region` `Serialize` and `Deserialize` as its
 bytes, checked when loaded, like `as_bytes` and `from_bytes`.

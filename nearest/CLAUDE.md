@@ -27,11 +27,11 @@ bytes of a region the same on every machine.
   `puns::Pun` type.
 - `nearest::puns`: the crate `puns`, re-exported, so that `puns::num` and the derive are those of
   the version that `nearest` uses.
-- `trait Flat: puns::Pun + Sized + 'static`: `type Edit<'e>: ?Sized + Handle<'e, Self::Value>`,
-  `type Value: Flat` (what its handle writes: `Self`, the pointee's for `Near<T>`), `type Ref<'a,
-  'e>` (what getters give: `&'a mut Edit<'e, Self>`, a `Plain` for plain data); the rest is
-  hidden. `trait Emit<T>`: all hidden; "can
-  be written as a `T`". `type Edit<'e, T> = <T as Flat>::Edit<'e>`: the handle of a place
+- `trait Flat: puns::Pun + Sized + 'static`: `type Edit<'e, S: Storage + 'e>: ?Sized + Handle<'e,
+  Self::Value, S>`, `type Value: Flat` (what its handle writes: `Self`, the pointee's for
+  `Near<T>`), `type Ref<'a, 'e: 'a, S: Storage + 'e>` (what getters give: `&'a mut Edit<'e, Self,
+  S>`, a `Plain` for plain data); the rest is hidden. `trait Emit<T>`: all hidden; "can be written
+  as a `T`". `type Edit<'e, T, S = Buf<Global>> = <T as Flat>::Edit<'e, S>`: the handle of a place
   holding a `T`.
 - `Near<T, O: Offset = i32>`: builders `new`, `from_iter`; pinned view `as_pin_mut`,
   `iter_pin_mut`.
@@ -42,30 +42,38 @@ bytes of a region the same on every machine.
   byte order of its integer. Its
   supertraits `Flat + Copy + Debug + Eq + Ord + Hash` let a type generic over the width be
   `#[flat]` (which bounds every type parameter by `Flat`) and derive the usual traits.
-- `Region<T, A: Allocator = Global>`: `new`, `from_bytes` (`Global`); `new_in`, `from_bytes_in`,
-  `edit`, `reserve`, `as_bytes`, `byte_len`; `unsafe` `from_bytes_unchecked_in`.
+- `Region<T, S: Storage = Buf<Global>>`: `new`, `from_bytes` (`Buf<Global>`); `new_in`,
+  `from_bytes_in`, `edit`, `reserve`, `as_bytes`, `byte_len`; `unsafe` `from_bytes_unchecked_in`.
 - Functions `const fn view::<T>(bytes)`; `unsafe` `view_unchecked::<T>(bytes)`.
-- `Fixed<'a>`: `new(&'a mut [MaybeUninit<u8>])`, an `Allocator` over a borrowed buffer.
-- `trait Handle<'e, T: Flat>`: `set`, `replace`, `update`, implemented by every handle (each also
-  has them as its own methods): the bound of `Flat::Edit`, for code generic over the stored type.
-- Handles: `ListEdit<'e, T, O = i32>` (`push`, `insert`, `remove`, `swap`, `truncate`,
+- `unsafe trait Storage`: `unsafe fn bytes(this: *const Self) -> NonNull<[u8]>`, `fn grow(&mut
+  self, len: usize)` (provided); the memory of a region (see Storage). Implemented by
+  `Buf<A: Allocator>` (`new(alloc)`, `Default`), `[MaybeUninit<Word>; N]` and
+  `&mut [MaybeUninit<Word>]`.
+- `Word`: eight bytes aligned to 8, without padding, the element of an array or a slice storage.
+- `trait Handle<'e, T: Flat, S: Storage + 'e = Buf<Global>>`: `set`, `replace`, `update`,
+  implemented by every handle (each also has them as its own methods): the bound of `Flat::Edit`,
+  for code generic over the stored type.
+- Handles, each with the storage `S` of its region last (`Buf<Global>` by default, with `alloc`):
+  `ListEdit<'e, T, O = i32, S>` (`push`, `insert`, `remove`, `swap`, `truncate`,
   `retain`, `at`, `try_at`, `set`, `replace`, `update`, `iter_pin_mut`),
-  `OptionEdit<'e, T, O = i32>` (`as_mut`, `insert`, `take`, `set`, `replace`, `update`),
-  `StrEdit<'e, O = i32>` (`set`, `replace`, `update`), `PlainEdit<'e, T>` (`set`, `replace`,
-  `update`; the handle of plain data), and `Plain<'a, 'e, T>` (the same by value: `edit` gives
+  `OptionEdit<'e, T, O = i32, S>` (`as_mut`, `insert`, `take`, `set`, `replace`, `update`),
+  `StrEdit<'e, O = i32, S>` (`set`, `replace`, `update`), `PlainEdit<'e, T, S>` (`set`, `replace`,
+  `update`; the handle of plain data), and `Plain<'a, 'e, T, S>` (the same by value: `edit` gives
   the `&mut PlainEdit`).
-- `Old<'e, T>`: no methods; a value that left its place, which can only be written somewhere.
+- `Old<'e, T, S>`: no methods; a value that left its place, which can only be written somewhere.
 - `enum Error`: `Invalid(puns::Error)`, `Alloc`; the error of every loader.
 
-Trait impls: `Region`: `Deref`, `Drop` (gives the block back), `Clone` (`A: Clone`), `Debug`,
-`Display`, `PartialEq`, `Eq`; with `serde`, `Serialize` and `Deserialize` (`A: Default`).
-`Fixed`: `Allocator`, `Send`. `Near`: `Deref`, `Debug`,
+Trait impls: `Region`: `Deref`, `Clone` (`S: Clone`), `Debug`, `Display`, `PartialEq`, `Eq`;
+with `serde`, `Serialize` and `Deserialize` (`S: Default`). Its storage is dropped with it.
+`Buf`: `Storage`, `Default`, `Clone` (`A: Clone`: a copy of the block), `Drop` (gives the block
+back), `Send`/`Sync` as `A`.
+`Near`: `Deref`, `Debug`,
 `Display`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, and
 `IntoIterator` for `&Near<[T]>`; `Debug`, `Display` and the comparisons forward to the value or
 the pointee. Handles: `Deref`, and `DerefMut` for plain data. `Error`: `Debug`, `Display`,
 `core::error::Error`, `Clone`, `Copy`, `PartialEq`, `Eq`.
 
-Hidden: `nearest::__private::{Raw, Buf, Sink, fits, make, Variant, Pointer}`, the plumbing of the
+Hidden: `nearest::__private::{Raw, Bump, Sink, fits, Variant, Pointer}`, the plumbing of the
 macro; `Near::AIMS`, which the derive of `puns` writes, and which names the aim of a `Near` for
 `puns::aim_mut`; the hidden items of `Flat` (`PLAIN`, `REACH`, `edit`, `store`, `shift`;
 `PLAIN` is not given: it is `Pun::LAYOUT.is_plain()` and no eager aim,
@@ -78,8 +86,8 @@ Features:
 
 - `alloc` (default) gives the default `A = Global` (so `Region<T>`, `Region::new` and
   `Region::from_bytes`; a `#[cfg]` on the generic parameter). Without it nothing allocates but
-  the allocator a region names, such as `Fixed`, and every loader remains, since a check takes no
-  memory. The feature is additive: code that builds without it names every allocator, so it
+  the storage a region names, such as an array, and every loader remains, since a check takes no
+  memory. The feature is additive: code that builds without it names every storage, so it
   builds with it.
 - `serde` (implies `alloc`; the optional `serde` dependency, without its `std`) makes a `Region`
   `Serialize` and `Deserialize` as its bytes (see Bytes). It adds no public item.
@@ -91,8 +99,8 @@ Features:
 | `u8`..`u64`, `i8`..`i64`, `f32`, `f64`, `bool`, `char`, `NonZero<_>` of those integers | `PlainEdit<'e, Self>` |
 | the numbers of `puns::num`: `u16le`..`u128be`, `i16le`..`i128be`, `f32le`..`f64be` (byte arrays, every value valid), `u8c<V>`, `u8in<MIN, MAX>`, `u16lec<V>`..`u128bec<V>` (checked as `puns::try_pun` checks them) | `PlainEdit<'e, Self>` |
 | `[T; N]`, `T: Flat + Copy`, `N > 0` | `PlainEdit<'e, Self>` |
-| `Near<T, O>`, `T: Flat` | `Edit<'e, T>`: the handle is the pointee's |
-| `Near<[T], O>`, `T: Flat` | `ListEdit<'e, T, O>` |
+| `Near<T, O>`, `T: Flat` | `Edit<'e, T, S>`: the handle is the pointee's |
+| `Near<[T], O>`, `T: Flat` | `ListEdit<'e, T, O, S>` |
 | `Near<str, O>` | `StrEdit<'e, O>` |
 | `Option<Near<T, O>>`, `T: Flat` | `OptionEdit<'e, T, O>` (an `O`, `None` is 0) |
 | `#[flat]` types | generated |
@@ -108,7 +116,7 @@ instantiates (building, editing, checking bytes, the unchecked loaders); the ali
 ## Layout
 
 - The root is at position 0. Byte 0 of the buffer is aligned to `ALIGN = 8` on every target
-  (`flat.rs`): the block is allocated with that alignment. It is also the largest alignment of a
+  (`flat.rs`): every storage gives its bytes so aligned. It is also the largest alignment of a
   position (a stored type, or the elements of a list behind `i64`), so positions and addresses
   agree modulo 8: a position aligned for a type is an address aligned for it, and a check of
   `puns` by address is a check by position. Offsets and lengths are read and written unaligned
@@ -117,7 +125,7 @@ instantiates (building, editing, checking bytes, the unchecked loaders); the ali
 - `Near<str, O>` points at an `O` length, `w`-aligned; the bytes follow.
 - `Near<[T], O>` points at an `O` length; the elements follow at `+w`, an `O` capacity sits at
   `-w`. The elements are aligned to `max(w, align_of::<T>())` and the header `[cap][len]` takes
-  the `2w` bytes before them (`Buf::alloc` places a block by its byte `inset = 2w`). With `i32`
+  the `2w` bytes before them (`Bump::alloc` places a block by its byte `inset = 2w`). With `i32`
   and `i64` the block itself starts so aligned; with `i16`, before 8-aligned elements, it starts
   4 bytes past a multiple of 8.
 - `#[flat]` adds `#[repr(C)]` to structs (unless already `C` or `transparent`) and `#[repr(u8)]`
@@ -273,7 +281,7 @@ What `puns` does with a value that holds a pointer:
 
 So with `puns` in the build, I1 to I9 hold: `puns` makes no pointer (I1, I4), is never handed a
 `&mut` to a value that holds one (no safe API gives it, I2), makes no handle and takes nothing
-mutably from a region (I3), writes nothing to a region and never reaches its `Buf` (I5 to I8,
+mutably from a region (I3), writes nothing to a region and never reaches its `Bump` (I5 to I8,
 Buffer), and makes a `&T` that holds a pointer only when its pointees are valid (I9).
 
 Whether a type holds a pointer is whether its layout holds an eager aim
@@ -307,9 +315,9 @@ field is for a rule of a field, where the value is for a rule of the type.
 
 Only what cannot be known before:
 
-- **Size.** Growing past the limit (2 GiB with `i32` at the root), or past what the allocator
+- **Size.** Growing past the limit (2 GiB with `i32` at the root), or past what the storage
   gives, panics before anything changes (the capacity overflow of `Vec`); it is only looked at
-  when the zeroed capacity is used up. `from_bytes_in` returns `Error::Alloc` instead (and
+  when `cap`, the zeroed end, is used up. `from_bytes_in` returns `Error::Alloc` instead (and
   `Error::Invalid(puns::Error::Size)` for bytes shorter than a `T` or longer than the limit). The
   growth is `max(end, 2 * cap, 64)` capped at the limit (not `clamp`, which panicked on a limit
   below 64, possible with an `Offset` of the user's).
@@ -340,20 +348,26 @@ Only what cannot be known before:
 - **I7 — panics leave a valid value.** A place is unchanged or holds the complete new value:
   list lengths are written after the element, `retain` keeps unvisited elements, `set`,
   `replace` and `update` restore the old value.
-- **I8 — one provenance per edit.** `Region::edit` stores `&raw mut self.buf` in `Buf::me`, and
-  the address of the allocator in `Buf::alloc`, where the region is now (`Region::bind`). A handle reads `me` only through its own
-  reference; every other access of the edit (handles, `Sink`, `Old`) goes through that
-  pointer, each access a reborrow that ends with the statement. So no access invalidates a
-  pointer kept by another part of the edit (Tree Borrows). Never keep a `&mut Buf`/`&Buf` across
-  a call that touches the buffer; allocate before taking references into it.
-- **I9 — an edit stays on one thread.** `Raw` holds a `PhantomData<*mut ()>` and `Old` a
-  `*mut Buf`: neither is `Send` or `Sync`. An `Old` reads its region without borrowing a handle
-  (when copied into another region), so a handle on another thread could grow the buffer under
-  it. References from a handle (`&T`, `&mut` plain data) and the `Region` are `Send`/`Sync` as
+- **I8 — one provenance per edit.** `Region::edit` and `new_in` store the address of the region's
+  `Bump`, from the borrow of the region, in `Bump::me` (`Bump::bind`), where the region is then. A
+  handle is a reference to a zero-sized place, which has no write permission of its own and no tag
+  shared with the rest of the edit: it reads `me` through its own reference, then every access of
+  the edit (handles, `Sink`, `Old`) goes through that pointer, each access a reborrow that ends with
+  the statement, and the bytes of the storage through `Storage::bytes` of it, so with the write
+  permission of the region's `&mut` also from the `&self` methods of a handle, and for an array,
+  whose bytes have no provenance but the region's. So no access invalidates a pointer kept by
+  another part of the edit (Tree Borrows). `me` is only read during an edit, which borrows the
+  region, so the region does not move while it is used: a move between two edits, with the bytes of
+  an array storage too, finds `me` written again by the next. Never keep a `&mut Bump`/`&Bump`
+  across a call that touches the bytes; allocate before taking references into them.
+- **I9 — an edit stays on one thread.** `Raw` holds a `PhantomData<(&'e mut (), T, *mut (), S)>` and
+  `Old` a `*mut Bump<S>`: neither is `Send` or `Sync`. An `Old` reads its region without borrowing a
+  handle (when copied into another region), so a handle on another thread could grow the buffer
+  under it. References from a handle (`&T`, `&mut` plain data) and the `Region` are `Send`/`Sync` as
   usual.
-- **Buffer.** `len <= cap <= mem <= max` (the limit), also while unwinding; `[len, cap)` is
-  zero; `[0, len)` is initialized while `init` holds, which only a `&mut` to a type with padding
-  clears (see Bytes).
+- **Bytes.** `len <= cap <= max` (the limit) and `cap` at most the bytes of the storage, also while
+  unwinding; `[len, cap)` is zero, and the bytes past `cap` anything; `[0, len)` is initialized
+  while `init` holds, which only a `&mut` to a type with padding clears (see Bytes).
 - **Unsafe code.** `pub(crate)` never relaxes a safety precondition: a function that has one is
   an `unsafe fn`, whatever its visibility.
 
@@ -379,7 +393,7 @@ Miri: assertions carry it. The assumptions, and what holds each:
 
 | Assumption (where) | Held by |
 |---|---|
-| A region is aligned to 8, on every target, and so is every position that a type needs: `ALIGN = 8` (`flat.rs`; `Region::deref`, `Raw::get`/`place`, `relocate`, `plain_edit`, `set`'s `Restore`, `insert`, `swap`, `retain`, `Old::emit`, `ListEdit::deref_mut`, `Near::deref`/`list`/`as_pin_mut`/`iter_pin_mut`, `view_unchecked`) | the block is allocated with `Layout` of alignment `ALIGN` (`flat::block`), `Fixed` aligns its block as asked; `fits` refuses a type more aligned (`aligned`, unit test on each Miri target; trybuild for 16); `a_region_is_aligned_to_8` with a type aligned to 8, in both allocators, Miri on `i686` |
+| A region is aligned to 8, on every target, and so is every position that a type needs: `ALIGN = 8` (`flat.rs`; `Region::deref`, `Raw::get`/`place`, `relocate`, `plain_edit`, `set`'s `Restore`, `insert`, `swap`, `retain`, `Old::emit`, `ListEdit::deref_mut`, `Near::deref`/`list`/`as_pin_mut`/`iter_pin_mut`, `view_unchecked`) | the contract of `Storage`: `Buf` allocates with `Layout` of alignment `ALIGN` (`storage::layout`), an array or a slice is of `MaybeUninit<Word>`, and `Word` is aligned to `ALIGN` (a `const` assertion in `storage.rs`); `fits` refuses a type more aligned (`aligned`, unit test on each Miri target; trybuild for 16); `a_region_is_aligned_to_8` with a type aligned to 8, in every storage of the tests, Miri on `i686` |
 | An offset is 2, 4 or 8 bytes, so its block needs at most `ALIGN` (`List::new`, `list`) | `near::offset` (`const`) |
 | The integer of an offset fits `isize` (`aim`, `read_len`, and the address that `Near::pointee` computes) | Valid offsets: the loaders refuse an `O` that leads out of the bytes or counts past them, so past `LIMIT`, for every `Offset`; `integers_wider_than_isize_are_invalid` (Miri on `i686`), `offsets_that_from_isize_does_not_make_are_invalid` (every target); 16 bits: the same code, not run |
 | A region is at most `isize::MAX` bytes, so a distance fits `isize` (`distance`, `wrapping_offset`) | `limit` caps at `isize::MAX & !7`, from `isize::MAX` of the target |
@@ -387,18 +401,18 @@ Miri: assertions carry it. The assumptions, and what holds each:
 | The bytes of an offset are a two's complement integer in the byte order of its layout, which `to_isize` reads (`puns` reads it so) | the contract of `Offset` (`unsafe`); the layouts of `i16`, `i32`, `i64`, from the target; `contract` (`tests/width.rs`) for every offset of the tests, Miri on `i686` and `s390x` |
 | The first element of a list is at a position that is a multiple of `max(align_of::<T>(), w)` (the slice that `Near::pointee` makes, aligned for `T`) | `List::new`, and the alignment of the aim of a `Thin`, which `puns` checks at load; `tests/layouts.rs` under Miri on `i686` |
 | An image written with the offsets and the numbers of a fixed byte order is the same on every machine (`examples/ir.rs`, `ir.image`) | `tests/ir.rs` under Miri on `s390x` compares it byte for byte |
-| The byte order of `i16`, `i32`, `i64` and of stored numbers is the target's (`plain!`'s `from_ne_bytes`, the images) | no `unsafe` code depends on it; Miri on `s390x` runs the tests of the library, of offsets and of both allocators big-endian; the tests write expected bytes with `to_ne_bytes` |
+| The byte order of `i16`, `i32`, `i64` and of stored numbers is the target's (`plain!`'s `from_ne_bytes`, the images) | no `unsafe` code depends on it; Miri on `s390x` runs the tests of the library, of offsets and of every storage big-endian; the tests write expected bytes with `to_ne_bytes` |
 
 ## Handles
 
 ```rust
 #[repr(transparent)]
 pub struct Raw<'e, T>(PhantomData<(&'e mut (), T, *mut ())>, [()]);   // __private
-// &'a mut Raw<'e, T> == (*mut Buf, position)
+// &'a mut Raw<'e, T, S> == (*mut Bump<S>, position)
 ```
 
 A handle is `&'a mut` to an unsized `#[repr(transparent)]` wrapper of `Raw`: its address is the
-region's `Buf` (which cannot move while the region is borrowed), its slice length the position
+region's `Bump` (which cannot move while the region is borrowed), its slice length the position
 of the place. It holds no address into the buffer, so it survives reallocation; real references
 (`&T` from `Deref`, `&mut` plain data) borrow the handle and so end before the next allocation
 (I3). `ListEdit`, `OptionEdit`, `StrEdit`, `PlainEdit` and generated handles wrap `Raw`.
@@ -407,16 +421,15 @@ returns the pointee's. Every handle implements `Handle<'e, Value>` (`set`, `repl
 the same functions as its own methods: `set` through the trait compiles to the machine code of
 `set` on the handle), the bound of `Flat::Edit`.
 
-Getters (field methods, `ListEdit::{at, try_at, push, insert}`, `OptionEdit::{as_mut, insert}`,
-the variants of `XMut`, `Region::edit`) give `T::Ref<'a, 'e>`, through the hidden
-`Flat::reference`: `&'a mut Edit<'e, T>`, but for plain data a `Plain<'a, 'e, T>`, the handle by
-value, whose `Deref`/`DerefMut` are the value, so that one star reaches it as with a `&mut`
-(`*e.count() += 1`, `*list.at(0) = 5`; a field `bump` is `inc byte [..]`, as with `&mut u8`).
-Bound by a pattern, it is mutable as a value is (`Some(mut n) => *n += 1`). A `#[flat]` type
-that is `Copy` keeps `&mut` to its generated handle, so two stars reach its value
-(`**e.term() = ..`): the macro cannot know that a type is `Copy` (an impl can be written apart
-from its derive), and a by-value `Ref` derefs to one target, the value, which would hide the
-handle's field methods and `as_mut`.
+Getters (field methods, `ListEdit::{at, try_at, push, insert}`, `OptionEdit::{as_mut, insert}`, the
+variants of `XMut`, `Region::edit`) give `T::Ref<'a, 'e, S>`, through the hidden `Flat::reference`:
+`&'a mut Edit<'e, T, S>`, but for plain data a `Plain<'a, 'e, T, S>`, the handle by value, whose
+`Deref`/`DerefMut` are the value, so that one star reaches it as with a `&mut` (`*e.count() += 1`,
+`*list.at(0) = 5`; a field `bump` is `inc byte [..]`, as with `&mut u8`). Bound by a pattern, it is
+mutable as a value is (`Some(mut n) => *n += 1`). A `#[flat]` type that is `Copy` keeps `&mut` to
+its generated handle, so two stars reach its value (`**e.term() = ..`): the macro cannot know that a
+type is `Copy` (an impl can be written apart from its derive), and a by-value `Ref` derefs to one
+target, the value, which would hide the handle's field methods and `as_mut`.
 
 Lifetimes: `'e` is the edit, the borrow taken by
 `Region::edit(&'e mut self) -> T::Ref<'e, 'e>`, the same for every handle of it; `'a`
@@ -439,10 +452,13 @@ mutably for data without pointers (`T: Copy`):
 - `#[flat]` enum: generated; `as_mut`, `set`, `replace`, `update`, `pin`;
 - `Near<[T]>`: `ListEdit<'e, T>`; list operations, `set`, `replace`, `update`, `iter_pin_mut`;
 - `Option<Near<T>>`: `OptionEdit<'e, T>`; `as_mut() -> Option<T::Ref<'_, 'e>>`,
-  `insert(x) -> T::Ref<'_, 'e>`, `take() -> Option<Old<'e, T>>`, `set`, `replace`, `update`;
-- `Near<str>`: `StrEdit<'e>`; `set`, `replace`, `update`.
+  `insert(x) -> T::Ref<'_, 'e, S>`, `take() -> Option<Old<'e, T, S>>`, `set`, `replace`, `update`;
+- `Near<str>`: `StrEdit<'e, O, S>`; `set`, `replace`, `update`.
 
-The three take the width as a last parameter, `i32` by default (`ListEdit<'e, T, O>`).
+The three take the width, `i32` by default, then the storage (`ListEdit<'e, T, O, S>`). Every
+handle, `Old` and generated type with a handle (`XMut`) takes the storage `S` of its region, so
+its code is made for that storage, as `Vec<T, A>` is for its allocator; `Edit`, `Old`, `Plain`
+and the handles of `nearest` default it to `Buf<Global>` with `alloc`.
 
 ## Generated code
 
@@ -467,18 +483,21 @@ derives `Pun` itself conflicts, and the field types of a `pub` type must be as v
 (the derive names them in public associated types). Deriving `Pun` exposes no more than `#[flat]`
 did: a loader already made any value whose fields are valid from bytes.
 
-For a type `X`, `#[flat]` emits, inside `const _: () = { .. }`, the `Flat` impl (`Edit<'e>`,
-`REACH` (the least of the fields', left at the default without fields), `edit`, calling `fits`,
-and `store` and `shift`: see Mechanics), the constructors, the handle
-`__NearestEdit<'e, ..>` (`set`, `replace`, `update`, `pin`, `Handle`, a method per struct field
-returning the field's `Ref`, `as_mut`
-for enums, `Deref`, `DerefMut` under `for<'a> X: Copy`), the mirror structs, and `X::project`;
-next to `X`, with its visibility, `XPin<'a>`, for a struct with fields `XInit<..>`, and for an
-enum with fields `XMut<'a, 'e>` (an item of the user's with one of those names is a duplicate
-definition).
+For a type `X`, `#[flat]` emits, inside `const _: () = { .. }`, the `Flat` impl (`Edit<'e, S>`,
+`REACH` (the least of the fields', left at the default without fields), `edit`, calling `fits`, and
+`store` and `shift`: see Mechanics), the constructors, the handle `__NearestEdit<'e, .., S>`, for
+the storage `S` of the region (`set`, `replace`, `update`, `pin`, `Handle`, a method per struct
+field returning the field's `Ref`, `as_mut` for enums, `Deref`, `DerefMut` under `for<'a> X: Copy`),
+the mirror structs, a builder struct per variant with fields, and `X::project`; next to `X`, with
+its visibility, `XPin<'a>`, for a struct with fields `XInit<..>`, and for an enum with fields
+`XMut<'a, 'e, S>` (an item of the user's with one of those names is a duplicate definition).
 
 - Constructors: `X::new(fields..)` for a struct; one function per non-unit variant, in snake
-  case. They return `impl Emit<X>` (see Building).
+  case. They return `impl Emit<X>` (see Building): `new` an `XInit` of its parameters, and the
+  constructor of a variant `V` a `__NearestBuildV<..>` of them, a tuple struct with a type
+  parameter per field and the same `Emit<X>` as `XInit`, which writes the tag first. Its `Emit`
+  is `#[diagnostic::do_not_recommend]`, since a user cannot name it. A closure cannot be
+  generic over the storage that `Emit::emit` is, so builders are structs.
 - `XInit<__F0, ..>`: for a struct with fields, a struct (tuple-like for a tuple struct) with the
   fields of `X`, each of a type parameter bounded as the parameter of `new` is (a builder of the
   field, of the pointee of a pointer, `impl Into` with `#[flat(into)]`), all with the visibility of
@@ -497,8 +516,8 @@ definition).
   when written; rejected on a field written `Near<..>` or `Option<Near<..>>`.
 - `#[flat]` reads and strips every `#[flat(..)]` on the type, variants and fields (`take_args`);
   unknown, repeated or misplaced arguments are errors.
-- `XMut<'a, 'e>` has the variants of `X`, all tuple-like: a unit stays a unit; one field holds
-  `Field::Ref<'a, 'e>` (a `Plain` for plain data); several fields hold one `&'a mut` payload
+- `XMut<'a, 'e, S>` has the variants of `X`, all tuple-like: a unit stays a unit; one field holds
+  `Field::Ref<'a, 'e, S>` (a `Plain` for plain data); several fields hold one `&'a mut` payload
   handle with a method per field, returning its `Ref` (two handles cannot be live at once, I3). The payload handle is a `Raw` of the mirror,
   named through `__private::Variant<I>`, with no `set` or `replace`: the variant cannot change
   under it. An enum with only unit variants gets no `as_mut`.
@@ -512,7 +531,7 @@ definition).
 
 ```rust
 pub fn set(&mut self, value: impl Emit<T>)                    // `*place = value`
-pub fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T>  // `mem::replace(place, value)`
+pub fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T, S> // `mem::replace(place, value)`
 pub fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T>) -> E)
 ```
 
@@ -524,7 +543,7 @@ the old `Option<Near<T>>`). `replace` and `update` share `Raw::swap_in`.
 - `replace` moves the old value to `size_of::<T>()` fresh bytes (`detach`: pointers re-aimed,
   pointees stay), writes the new value (a guard moves the old one back on unwind), and returns
   an `Old` designating the moved value.
-- `Old<'e, T>` comes from `replace`, `update`, `ListEdit::remove`, `OptionEdit::take`. It is
+- `Old<'e, T, S>` comes from `replace`, `update`, `ListEdit::remove`, `OptionEdit::take`. It is
   `Emit<T>`: written into its own region (same `me`) it moves (`size_of::<T>()` bytes, pointers
   re-aimed, whatever it points to); into another region, or `Region::new`, it is deep-copied;
   dropped, it is garbage until compaction. Not `Copy`/`Clone`: used at most once (I4). It holds
@@ -594,7 +613,7 @@ values without pointers, several places are borrowed together through `Pin`:
 - `Near` holds a `PhantomPinned`. A stored type is `Unpin` exactly when its fields are: the macro
   emits `impl Unpin for X where __NearestFields<'a, ..>: Unpin` (all field types), so a hand-written
   impl conflicts. A `Pin<&mut T>` thus gives `&mut T` only for data without pointers (I2). A
-  `Region` is `Unpin` as its allocator is (it owns its block, which does not move with it).
+  `Region` is `Unpin` as its storage is (nothing pinned outlives a borrow of it).
 - `#[flat]` rejects a `#[pin_v2]` it sees, since the type gets that impl, which a `#[pin_v2]`
   type cannot have; a `#[pin_v2]` added by another macro after `#[flat]` meets the impl, and the
   compiler rejects the two, so soundness does not depend on the macro seeing it. Patterns that
@@ -604,55 +623,78 @@ values without pointers, several places are borrowed together through `Pin`:
 - `Pin::set` assigns a value held by value, which has no pointer (I1): the place then holds a
   complete value, and what it pointed to is garbage, as after `set`.
 
-## Allocators
+## Storage
 
-`Region<T, A: Allocator>` keeps its bytes in one block of `A` (`core::alloc::Allocator`, stable
-since 1.100), of the layout `block(size)`: aligned to `ALIGN` (8). `Global` (`alloc`) is the
-default; `reserve(bytes)` makes room up front (nothing written). `Fixed<'a>` borrows a buffer of
-`MaybeUninit<u8>` and gives one block at a time, from the first address of the buffer aligned as
-asked to its end, so a region in it grows to the whole buffer; `grow` and `shrink` keep the block
-where it is. Bytes inside the allocator value cannot be the allocator: the contract of
-`Allocator` requires a block to stay valid when its allocator moves, so `Fixed` borrows. Any other
-allocator works the same. `new_in(value, alloc)` builds in any allocator, the value first as in
-`Box::new_in`; `new` is `new_in(value, Global)`, `from_bytes` is `from_bytes_in(bytes, Global)`.
-Everything else is the same for every allocator.
+`Region<T, S: Storage>` keeps its bytes in its storage. `Storage` is the least that a region asks
+of memory: `bytes(this)`, which only reads `*this` (`Deref` passes a pointer from `&self`), the
+bytes (a `NonNull<[u8]>`) aligned to `ALIGN` (8) if there are any, of any content, valid for
+writes if `this` allows writes, the storage value's alone, and kept, every byte, while it lives,
+grows or moves, a clone holding a copy of them; and `grow(len)`, which may add bytes and keeps the
+content of those there were, also when it unwinds. It returns nothing: the region reads from
+`bytes` how many there are (`Bump::have`), so it trusts no other answer. `grow` is safe, so
+`Buf::grow` refuses a length that no `Layout` has, and does nothing for one that it holds
+(`a_storage_grows_only_to_more_bytes`, Miri). Its default is a storage that does not grow.
+`bytes` takes a raw pointer, not a reference, so that a storage that holds its bytes inline gives
+them with the provenance of the region's `&mut`, through `me`: from a `&self`, they would be
+read-only. The contract is the trait's `# Safety`. `Region::clone` takes the bytes of
+`S::clone`, as the contract says: copying them again from the source would copy a `Buf` twice.
 
-The block may hold anything, initialized or not, when given and where growing adds to it: the
-region zeroes what it uses. A block that the allocator gives larger than asked is used up to the
-limit only.
+- `Buf<A: Allocator>`: a block of `A` (`core::alloc::Allocator`, stable since 1.100), of the layout
+  `layout(size)`, aligned to `ALIGN`; `allocate` for the first, `grow` after, which may move it;
+  used up to the size asked, the layout given back on drop. `Buf<Global>` is the default (`alloc`);
+  `new` is `new_in(value, Buf::new(Global))`, `from_bytes` is `from_bytes_in(bytes,
+  Buf::new(Global))`.
+- `[MaybeUninit<Word>; N]`: the bytes are in the region, and move with it;
+  `&mut [MaybeUninit<Word>]`: the bytes of a buffer of the caller's, with no heap. `MaybeUninit`
+  holds any bytes, and `Word` aligns them. Only `Word`: a move or a copy of a `MaybeUninit<U>`
+  keeps the bytes of `U` that are not padding, and only those, so an element with padding would
+  lose bytes of the region when it moves or is cloned; `Word` has none
+  (`tests/compile-fail/storage_of_a_padded_element.rs`). They do not grow. Each length of an
+  array is a type, for which the code of a region is compiled again; a slice is one type.
 
-Handles never see the allocator; they reach one concrete `Buf` (`flat.rs`): `ptr` (byte 0),
-`len`, `cap` (the zeroed prefix: `[len, cap)` zero, `[cap, mem)` anything), `mem` (bytes of the
-block, at most `max`; 0 when there is no block), `max` (the limit, given at creation:
-`limit::<T>()`, or the source's for `clone`), `loaded` (the end of the loaded image), `alloc` and
-`regrow` (the address of the allocator, and a function pointer made for `A` that grows the block
-through it), `me` (I8) and `init`. `Buf` is `Send`/`Sync` by an explicit impl; a region is `Send`,
-`Sync`, `Unpin` as its allocator is (`Global` is all three, `Fixed` is `Send` and `Unpin`).
+The region zeroes the bytes of its storage itself, as it uses them, so a storage may hold
+anything, initialized or not, and needs no length of its own: `cap`, a fact of the region, is the
+zeroed end. Zeroing costs the bytes used, never the size of the storage: a large slice is not
+zeroed when a region takes it, `reserve` writes nothing, and loading copies the image and zeroes
+nothing. A storage that holds the bytes a growth needs is not asked for more (`Bump::have`), so
+a region does not move its bytes within what `reserve` made room for
+(`reserve_keeps_the_bytes_where_they_are`, Miri).
 
-- Allocating below `cap` is the hot path and calls nothing. Past it, the cold `Buf::grow` zeroes
-  the next part, doubling (`max(end, 2 * cap)`, clamped to `[64, max]`, at most `mem`), and
-  calls `regrow` first only if `mem` is too short: `Allocator::allocate` for the first block,
-  `Allocator::grow` after, which may move the block. Zeroing costs the bytes used, never the
-  block's size. Loading copies the image and zeroes nothing.
-- A block does not move when its region moves, so reads through `&self` (`Deref`, `as_bytes`,
-  `clone`) use `ptr`. The allocator moves with the region, so every use through `&mut self` that
-  may grow the block (`new_in`, `edit`, `reserve`, loading) first writes its address into the
-  `Buf` (`Region::bind`), after the region's last move.
+The region holds a `Bump<S>` (`flat.rs`), its facts without the type of its root: `me` (I8),
+`len`, `cap` (`[len, cap)` zero), `max` (the limit, given at creation: `limit::<T>()`, or the
+source's for `clone`),
+`loaded` (the end of the loaded image), `init`, and the storage. Handles reach the `Bump`, and
+the bytes through `S::bytes`. `Bump` is `Send`/`Sync` as its storage is, by an explicit impl; a
+region is `Send`, `Sync`, `Unpin` as its storage is (`Buf<Global>` is all three). `me` is a
+`*const Bump<S>`, so a region is covariant in its storage, as it was in its allocator, which it
+held by value: a region over a `&'a mut [..]` passes for one over a shorter borrow
+(`tests/compile-pass/baseline.rs`). A handle is behind a `&mut` and an `Old` holds a
+`*mut Bump<S>`: both are invariant in it.
+
+- Allocating below `cap` is the hot path and calls nothing. Past it, the cold `Bump::extend`
+  zeroes the next part, doubling (`max(end, 2 * cap, 64)`, at most `max` and the bytes of the
+  storage), asking the storage for that many first, or for `end` if it does not give them
+  (`Bump::grow`).
+- Reads through `&self` (`Deref`, `as_bytes`, `clone`) take the bytes from the storage where the
+  region is then, so a storage whose bytes move with the region is read where they are.
 - A region cannot move while a handle, an `Old` or a reference into it lives: all borrow it.
-- `Drop` gives the block back with `deallocate`, with the layout `block(mem)`, which fits it.
+- `Clone` clones the storage with its bytes (`S: Clone`): for `Buf`, a copy of the block, all of
+  it, since a `Buf` does not know how many of its bytes are in use. A copy of the bytes in use
+  only would need a storage made empty from another, one more method of `Storage`:
+  `Region::new_in(&*r, storage)` is that copy, compacted.
 
-Soundness for any allocator keeping its contract: the region reads only below `len`, and every
-byte there was written by it (a value, or the zeros of `cap`) and kept since, so it is
-initialized but for the padding that an assignment through a `&mut` wrote (`init`); the block is
-the region's alone until it is deallocated, and stays valid while the allocator lives, wherever
-it moves; a growth that the allocator refuses leaves the block as it was, and panics. The block is
-aligned to `ALIGN`, and no stored type is more aligned (`fits`), so every typed access at a
-position aligned for its type is at an address aligned for it; no more than the limit is used, so
-every offset fits.
+Soundness for any storage keeping its contract: the region reads only below `len`, and every
+byte there was written by it (a value, or the zeros of `Bump::extend`) and kept since, so it is
+initialized but for the padding that an assignment through a `&mut` wrote (`init`); the bytes
+are the region's alone while it holds the storage; a growth that the storage refuses leaves the
+bytes as they were, and panics. The bytes are aligned to `ALIGN`, and no stored type is more
+aligned (`fits`), so every typed access at a position aligned for its type is at an address
+aligned for it; no more than the limit is used, so every offset fits.
 
-A block that the allocator does not give panics where the heap would grow: `new_in`,
-`from_bytes_unchecked_in`, `clone`, `reserve`, edits. `from_bytes_in` loads bytes from outside and
-returns an error: it asks the allocator for a block (`Buf::load`), copies, and checks the copy.
+A storage that does not give the bytes panics where the heap would grow: `new_in`,
+`from_bytes_unchecked_in`, `clone` (a `Buf`), `reserve`, edits. `from_bytes_in` loads bytes from
+outside and returns an error: it asks the storage for the bytes (`Bump::copy_of`), copies, and
+checks the copy.
 
 ## Bytes
 
@@ -664,8 +706,8 @@ wrong, which keeps spare room, or moved as it grew.
 
 ```rust
 pub fn as_bytes(&self) -> Option<&[u8]>                                          // Region
-pub fn from_bytes_in(bytes: &[u8], alloc: A) -> Result<Region<T, A>, Error>
-pub unsafe fn from_bytes_unchecked_in(bytes: &[u8], alloc: A) -> Region<T, A>    // panics if refused
+pub fn from_bytes_in(bytes: &[u8], storage: S) -> Result<Region<T, S>, Error>
+pub unsafe fn from_bytes_unchecked_in(bytes: &[u8], storage: S) -> Region<T, S> // may panic
 pub const fn view<T: Flat>(bytes: &[u8]) -> Result<&T, Error>                     // crate root
 pub const unsafe fn view_unchecked<T: Flat>(bytes: &[u8]) -> &T
 ```
@@ -684,26 +726,28 @@ pub const unsafe fn view_unchecked<T: Flat>(bytes: &[u8]) -> &T
 - `view` is `puns::from_head` (`const`, no memory): the slice aligned for `T`, every value and
   pointee valid, the pointees in the order of a copy, bytes that no pointer reaches allowed. A
   `&T` needs nothing else, since `Near` resolves relative to itself. It is a function, not a
-  method: it makes no region and has no allocator.
-- `from_bytes_in` copies the bytes (any alignment) into a new block of `alloc`, then checks the
+  method: it makes no region and has no storage.
+- `from_bytes_in` copies the bytes (any alignment) into `storage`, then checks the
   copy as `view` does, so the region holds the image as it is, and edits append after it. Bytes
   shorter than a `T` or longer than the limit are `Invalid(Size)` before anything is allocated; a
-  block the allocator does not give is `Error::Alloc`, not a panic.
+  storage that does not give the bytes is `Error::Alloc`, not a panic.
 - The capacity of a list whose block is in the loaded image is not trusted (`List::read`, from
-  `Buf::loaded`): the check claims the elements in use only, so the room after them may hold other
+  `Bump::loaded`): the check claims the elements in use only, so the room after them may hold other
   values. Such a list is full, and its first push moves it. The room of a list after the image
   was made by the region.
 - The unchecked forms are `unsafe`: `from_bytes_in` (or `view`) would accept the bytes, in this
   build, which makes them a tree. Bytes that one of them accepted are such bytes in every build
   with the same layout of `T`; the bytes of `as_bytes` may not be. Loading is then one `memcpy`,
-  and viewing reads nothing. `from_bytes_unchecked_in` panics if the allocator does not give the
-  block.
+  and viewing reads nothing. `from_bytes_unchecked_in` panics if the storage does not give the
+  bytes.
 - `Error` (exhaustive): `Invalid(puns::Error)`, what `puns` found (`Size` also for bytes shorter
   than a `T` or longer than the limit of `T`); `Alloc`.
 
 Checking is `puns::from_head::<T>`, after `fits::<T>()` and a function pointer to `Flat::store`
 of `T`, so that a load refuses at compile time, at every depth, the types that a build refuses
-(`fits_behind`). Each value is checked as its layout says: its scalars (`bool`, `char`,
+(`fits_behind`): `view_in::<T, S>`, in the storage of the region for the loaders, whose stores the
+region instantiates anyway, and for `view` in `Buf<Global>`, the default, or without `alloc` in an
+empty array. Each value is checked as its layout says: its scalars (`bool`, `char`,
 `NonZero`, the numbers of given values of `puns::num`), the tag of an enum then the fields of its
 variant, its rules (`valid(..)` of a field, `assert(..)` of the type), each `Near` (an offset of
 zero bytes is not one, and is `None` for an `Option<Near>`), UTF-8 and `len <= cap` (the rule of
@@ -733,7 +777,7 @@ loaders of 0.8.1 accepted, whose results were those of 0.7.
 - With `serde`, a region serializes as its bytes (`serialize_bytes` of `as_bytes` if `view`
   accepts them, or else of a copy, `Region::new(&*r)`, and `ser::Error::custom` if `view` refuses
   the copy too), and deserializes through `from_bytes_in`
-  (any allocator with `Default`); its `Error` becomes `de::Error::custom`. The visitor takes bytes
+  (any storage with `Default`); its `Error` becomes `de::Error::custom`. The visitor takes bytes
   borrowed or owned, or a sequence of `u8` (as JSON writes them), whose size hint it trusts up
   to 64 KiB. It needs `alloc`: a sequence is collected into a `Vec`.
 
@@ -741,13 +785,15 @@ loaders of 0.8.1 accepted, whose results were those of 0.7.
 
 Files of `src/`:
 
-- `lib.rs`: crate docs, exports, `Edit<'e, T>`, `__private`.
-- `flat.rs`: `ALIGN` (see Layout), `limit`, `aligned`, `fits`, `fits_behind`, `block`, `Buf`
-  (`regrow`, `alloc`, `grow`, `room`, `load`, `block`), `Sink` (`link`,
+- `lib.rs`: crate docs, exports, `Edit<'e, T, S>`, `__private`.
+- `storage.rs`: `Storage`, `Buf` (`layout`, `Drop`, `Clone`), `Word`, the impls for arrays and
+  slices of it.
+- `flat.rs`: `ALIGN` (see Layout), `limit`, `aligned`, `fits`, `fits_behind`, `Bump` (`new`,
+  `copy_of`, `bind`, `ptr`, `base`, `alloc`, `extend`, `grow`, `have`, `Clone`), `Sink` (`link`,
   `write_len`), `aim`, `Flat` and `Emit` with their impls (`data!` for numbers; `mod num`: the
   numbers of `puns::num`; `moved` for pointers), the deep copy (`write_copy`, `write_slice`),
   moves (`relocate`, `detach`, `move_elems`, `stash`, `unstash`, `shift`), the list block
-  `List<O>`, `make`.
+  `List<O>`.
 - `edit.rs`: `Raw` (the core of every handle: `set`, `replace`, `update`, `swap_in`, `pin`),
   `Old`, `ListEdit`, `OptionEdit`, `StrEdit`.
 - `aim.rs`: `Pointee<O>`, the pointee of the aim of a `Near<T, O>`, `ListLen<O>`, and the
@@ -757,13 +803,12 @@ Files of `src/`:
   view, `pointee_mut`; `Offset`, its impls (`offsets!` for the integers of the target, `fixed!`
   for those of `puns::num`, whose `NonZero` is the one of `puns::num`), `offset` (its layout,
   checked).
-- `region.rs`: `Region<T, A>`: `bind`, `copy_of`, constructors, `edit`, `reserve`, `as_bytes`,
-  the loaders, `Drop`, trait impls, `serde` impls.
-- `fixed.rs`: `Fixed`, its `Allocator`.
+- `region.rs`: `Region<T, S>`: constructors, `edit`, `reserve`, `as_bytes`, the loaders,
+  trait impls, `serde` impls.
 
 Mechanics:
 
-- `Sink`: a `*mut Buf` (`alloc`, `write`, `link`), never a `&mut Buf`.
+- `Sink<S>`: a `*mut Bump<S>` (`alloc`, `write`, `link`), never a `&mut Bump`.
 - Copies and moves are the hidden methods of `Flat`, which `#[flat]` writes per type and
   `flat.rs` for numbers and pointers. A deep copy (`write_copy`) copies `PLAIN` values as bytes
   and calls `store` on others: each field at its offset (the tag of an enum, then the fields of
@@ -781,22 +826,21 @@ Mechanics:
 - Self-relative pointers are resolved from `&self`: valid under Tree Borrows, not Stacked
   Borrows. No pointer is made from an integer. Miri runs with `-Zmiri-tree-borrows
   -Zmiri-strict-provenance`.
-- Tests: `tests/common/integration.rs` runs in two allocators (`integration`: `Global`,
-  `user_alloc`: one written there, which moves every block that grows, with the tests of
-  `Fixed`); `width` runs tests generic over the width with `i16`, `i32` and `i64`, the
-  limit (reached cheaply with `i16`), mixed widths, and `a_region_past_2_gib` (`#[ignore]`d;
-  CI runs it in release), offsets that do not round-trip, the contract of every offset, and the
-  same tests with the offsets of `puns::num`; `layouts` covers what `nearest` takes from `puns`:
-  generic types, numbers of a fixed byte order, pointers as bytes, optional pointers, the
-  alignment of the elements of a list, and rules; `ir` runs
-  `examples/ir.rs` (an image the same on every machine, `-Zmiri-disable-isolation` under Miri:
-  it writes a file); `corpus` compares the loaders with recorded results (`corpus.expected`)
-  and checks the rules at load; `no_alloc` also
-  without `alloc`; `serde` with that feature; `compile_fail` (trybuild) holds the compile-time
-  guarantees (`puns_*.rs`: what `puns` refuses of the pointers of a region). Miri runs `--lib`
-  and the tests above (not `serde`, `compile_fail`) on x86-64, and
-  on `i686` and `s390x` what the target can change (the `miri` job of `ci.yml`): the tests assume nothing of the target (sizes and alignments are
-  written from `size_of`, `align_of` and `to_ne_bytes`).
+- Tests: `tests/common/integration.rs` runs in two storages (`integration`: `Buf<Global>`,
+  `user_alloc`: a `Buf` of an allocator written there, which moves every block that grows, with the
+  tests of arrays and slices, an array moved with its region among them); `width` runs tests generic
+  over the width with `i16`, `i32` and `i64`, the limit (reached cheaply with `i16`), mixed widths,
+  and `a_region_past_2_gib` (`#[ignore]`d; CI runs it in release), offsets that do not round-trip,
+  the contract of every offset, and the same tests with the offsets of `puns::num`; `layouts` covers
+  what `nearest` takes from `puns`: generic types, numbers of a fixed byte order, pointers as bytes,
+  optional pointers, the alignment of the elements of a list, and rules; `ir` runs `examples/ir.rs`
+  (an image the same on every machine, `-Zmiri-disable-isolation` under Miri: it writes a file);
+  `corpus` compares the loaders with recorded results (`corpus.expected`) and checks the rules at
+  load; `no_alloc` also without `alloc`; `serde` with that feature; `compile_fail` (trybuild) holds
+  the compile-time guarantees (`puns_*.rs`: what `puns` refuses of the pointers of a region). Miri
+  runs `--lib` and the tests above (not `serde`, `compile_fail`) on x86-64, and on `i686` and
+  `s390x` what the target can change (the `miri` job of `ci.yml`): the tests assume nothing of the
+  target (sizes and alignments are written from `size_of`, `align_of` and `to_ne_bytes`).
 
 ## What is not here, and why
 
@@ -815,18 +859,16 @@ Mechanics:
 - No handle or `Old` sent to another thread (I9): send the `&mut Region` and edit there, or the
   `&mut [T]` of plain data.
 - No in-place reuse of freed space: compact with `Region::new(&*region)`.
-- No allocator type on handles: it is a parameter of `Region` alone; handles reach one `Buf`.
+- No `dyn` storage: handles are generic over the storage, and a caller who wants dispatch at run
+  time writes a storage that does it.
 - No region over memory that already holds an image, edited in place: an assignment through a
   `&mut` to a type with padding writes uninitialized bytes, which would reach the `&mut [u8]` of
   the caller once the region is dropped. Load with `from_bytes_in`, a copy; a mapped image is read
   in place with `view`.
-- No bytes inside the `Region` value: an allocator whose blocks are in its own value breaks the
-  contract of `Allocator` (a block stays valid when its allocator moves), so `Fixed` borrows its
-  buffer.
 - No `to_bytes`: `as_bytes` borrows the bytes of a region whose bytes are all initialized and
   `Region::new(&*r)` copies any; a method fusing the two needs a `Cow` and exists only with
   `alloc`.
-- No views on `Region`: viewing builds no region and needs no allocator. As methods of
+- No views on `Region`: viewing builds no region and needs no storage. As methods of
   `Region<T>` they only served inference.
 - No `#[non_exhaustive]` on `Error`: its two cases are every way a loader fails (the bytes, the
   allocator), and an exhaustive match lets callers handle each one, checked by

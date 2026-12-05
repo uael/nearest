@@ -7,30 +7,30 @@ use core::{
 };
 
 use crate::{
-  Emit, Flat, Near, Offset,
+  Emit, Flat, Near, Offset, Storage,
   flat::{
-    Buf, List, Sink, aim, detach, fits, fits_behind, move_elems, relocate, stash, unstash,
+    Bump, List, Sink, aim, detach, fits, fits_behind, move_elems, relocate, stash, unstash,
     write_copy,
   },
 };
 
-/// The core of every handle: a `&'a mut Raw<'e, T>` is a fat reference whose address is the
-/// region's `Buf` and whose length is the position of a `T` in it. It never holds an address
-/// inside the buffer, so it stays valid when the buffer grows. `'e` is the edit.
+/// The core of every handle: a `&'a mut Raw<'e, T, S>` is a fat reference whose address is the
+/// region's `Bump` and whose length is the position of a `T` in it. It never holds an address
+/// inside the bytes, so it stays valid when they grow. `'e` is the edit, `S` the storage.
 ///
-/// It is neither `Send` nor `Sync` (the `*mut ()`), and so is every handle: an edit stays on
-/// one thread. An [`Old`] reads its region without borrowing a handle, so a handle on another
-/// thread could grow the buffer under it.
+/// It is neither `Send` nor `Sync` (the `*mut ()`), and so is every handle: an edit stays on one
+/// thread. An [`Old`] reads its region without borrowing a handle, so a handle on another thread
+/// could grow the bytes under it.
 #[doc(hidden)]
 #[repr(transparent)]
-pub struct Raw<'e, T>(PhantomData<(&'e mut (), T, *mut ())>, [()]);
+pub struct Raw<'e, T, S>(PhantomData<(&'e mut (), T, *mut (), S)>, [()]);
 
-impl<'e, T> Raw<'e, T> {
+impl<'e, T, S> Raw<'e, T, S> {
   /// The handle of the `T` at `at`.
   ///
   /// # Safety
   /// As for [`Flat::edit`].
-  pub const unsafe fn new<'a>(buf: *mut Buf, at: usize) -> &'a mut Self
+  pub const unsafe fn new<'a>(buf: *mut Bump<S>, at: usize) -> &'a mut Self
   where
     'e: 'a,
   {
@@ -44,7 +44,7 @@ impl<'e, T> Raw<'e, T> {
 
   /// Notes that a `&mut` that reaches a `U` is handed out: unless `U` is plain data without
   /// padding, an assignment through it writes its padding as uninitialized bytes, so the bytes
-  /// in use may no longer all be initialized (`Buf::init`).
+  /// in use may no longer all be initialized (`Bump::init`).
   fn handed<U: Flat>(&self) {
     if !U::PLAIN {
       // SAFETY: a handle's buffer is live, and this access ends with the statement.
@@ -52,31 +52,33 @@ impl<'e, T> Raw<'e, T> {
     }
   }
 
-  /// The `me` of the region's buffer, read through this handle. Every method reads it once and
-  /// reaches the buffer only through it (I8).
-  const fn buf(&self) -> *mut Buf {
-    let buf: *const Buf = ptr::from_ref(self).cast();
-    // SAFETY: a handle's address is the `Buf` of a region being edited.
-    unsafe { (*buf).me }
+  /// The `me` of the region's `Bump`, read through this handle. Every method reads it once and
+  /// reaches the region only through it.
+  const fn buf(&self) -> *mut Bump<S> {
+    let buf: *const Bump<S> = ptr::from_ref(self).cast();
+    // SAFETY: a handle's address is the `Bump` of a region being edited.
+    unsafe { (*buf).me.cast_mut() }
   }
+}
 
+impl<'e, T, S: Storage + 'e> Raw<'e, T, S> {
   /// The handle of the `U` that is `off` bytes into the `T`.
   ///
   /// # Safety
   /// A `U` is at that offset whenever the `T` is valid.
-  pub unsafe fn field<U: Flat>(&mut self, off: usize) -> &mut U::Edit<'e> {
+  pub unsafe fn field<U: Flat>(&mut self, off: usize) -> &mut U::Edit<'e, S> {
     // SAFETY: per the caller; the field is reached only through the returned handle, which
     // borrows this one.
     unsafe { U::edit(self.buf(), self.at() + off) }
   }
 }
 
-impl<'e, T: Flat> Raw<'e, T> {
+impl<'e, T: Flat, S: Storage + 'e> Raw<'e, T, S> {
   /// The `T`.
   #[must_use]
-  pub const fn get(&self) -> &T {
-    // SAFETY: a handle designates a valid `T` in a live buffer, and borrows it.
-    unsafe { &*(*self.buf()).base().add(self.at()).cast::<T>() }
+  pub fn get(&self) -> &T {
+    // SAFETY: a handle designates a valid `T` in a live region, and borrows it.
+    unsafe { &*Bump::ptr(self.buf()).add(self.at()).cast::<T>() }
   }
 
   /// The `T`, for writing.
@@ -85,7 +87,7 @@ impl<'e, T: Flat> Raw<'e, T> {
   /// No safe code gets a `&mut T` out of it unless `T` has no pointers.
   unsafe fn place(&mut self) -> &mut T {
     // SAFETY: as for `get`.
-    unsafe { &mut *(*self.buf()).ptr().add(self.at()).cast::<T>() }
+    unsafe { &mut *Bump::ptr(self.buf()).add(self.at()).cast::<T>() }
   }
 
   /// The `T`, which has no pointers since it is `Copy`.
@@ -112,27 +114,24 @@ impl<'e, T: Flat> Raw<'e, T> {
   /// unwinds.
   pub fn set(&mut self, value: impl Emit<T>) {
     /// Puts the old bytes back.
-    struct Restore<T> {
-      buf: *mut Buf,
+    struct Restore<T, S: Storage> {
+      buf: *mut Bump<S>,
       at: usize,
       old: MaybeUninit<T>,
     }
-    impl<T> Drop for Restore<T> {
+    impl<T, S: Storage> Drop for Restore<T, S> {
       fn drop(&mut self) {
         // SAFETY: the place still holds a `T`'s room; the old bytes are a valid `T` there.
         unsafe {
-          (*self.buf)
-            .ptr()
-            .add(self.at)
-            .cast::<MaybeUninit<T>>()
-            .write(ptr::read(&raw const self.old));
+          let place = Bump::ptr(self.buf).add(self.at).cast::<MaybeUninit<T>>();
+          place.write(ptr::read(&raw const self.old));
         }
       }
     }
     fits::<T>();
     let (buf, at) = (self.buf(), self.at());
     // SAFETY: the place holds a `T`.
-    let old = unsafe { (*buf).base().add(at).cast::<MaybeUninit<T>>().read() };
+    let old = unsafe { Bump::ptr(buf).add(at).cast::<MaybeUninit<T>>().read() };
     let restore = Restore { buf, at, old };
     // SAFETY: `at` holds a `T`, which the new one replaces.
     unsafe { value.emit(&mut Sink::new(buf), at) };
@@ -140,7 +139,7 @@ impl<'e, T: Flat> Raw<'e, T> {
   }
 
   /// Writes `value` over the `T` and returns the old one, moved to fresh bytes.
-  pub fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T> {
+  pub fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T, S> {
     let (buf, at) = self.swap_in(|_, _| value);
     Old { buf, at, _e: PhantomData }
   }
@@ -190,7 +189,7 @@ impl<'e, T: Flat> Raw<'e, T> {
   /// e.set(Expr::Lit(3));
   /// drop(stash);
   /// ```
-  pub fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T>) -> E) {
+  pub fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T, S>) -> E) {
     self.swap_in(|buf, at| f(Old { buf, at, _e: PhantomData }));
   }
 
@@ -198,25 +197,28 @@ impl<'e, T: Flat> Raw<'e, T> {
   /// went, and returns that place: the buffer and the position, for exactly one `Old`. If `f`
   /// or the writing unwinds, the old value moves back.
   #[expect(clippy::needless_pass_by_ref_mut, reason = "it writes the place, through the buffer")]
-  fn swap_in<E: Emit<T>>(&mut self, f: impl FnOnce(*mut Buf, usize) -> E) -> (*mut Buf, usize) {
+  fn swap_in<E: Emit<T>>(
+    &mut self,
+    f: impl FnOnce(*mut Bump<S>, usize) -> E,
+  ) -> (*mut Bump<S>, usize) {
     /// Moves the old value back.
-    struct Restore<T: Flat> {
-      buf: *mut Buf,
+    struct Restore<T: Flat, S: Storage> {
+      buf: *mut Bump<S>,
       at: usize,
       kept: usize,
       _t: PhantomData<T>,
     }
-    impl<T: Flat> Drop for Restore<T> {
+    impl<T: Flat, S: Storage> Drop for Restore<T, S> {
       fn drop(&mut self) {
         // SAFETY: the old value is intact at `kept`: moves only write their destination.
-        unsafe { relocate::<T>(self.buf, self.kept, self.at) }
+        unsafe { relocate::<T, S>(self.buf, self.kept, self.at) }
       }
     }
     fits::<T>();
     let (buf, at) = (self.buf(), self.at());
     // SAFETY: a `T` is at `at`.
-    let kept = unsafe { detach::<T>(buf, at) };
-    let restore = Restore::<T> { buf, at, kept, _t: PhantomData };
+    let kept = unsafe { detach::<T, S>(buf, at) };
+    let restore = Restore::<T, S> { buf, at, kept, _t: PhantomData };
     let value = f(buf, kept);
     // SAFETY: `at` holds a `T`; the old value is no longer reachable from it.
     unsafe { value.emit(&mut Sink::new(buf), at) };
@@ -250,29 +252,35 @@ impl<'e, T: Flat> Raw<'e, T> {
 /// reset::<Node>(n, Node::new(3, None));
 /// assert_eq!((r.value, r.next.is_none()), (3, true));
 /// ```
-pub trait Handle<'e, T: Flat> {
+pub trait Handle<
+  'e,
+  T: Flat,
+  #[cfg(feature = "alloc")] S: Storage + 'e = crate::Buf<alloc::alloc::Global>,
+  #[cfg(not(feature = "alloc"))] S: Storage + 'e,
+>
+{
   /// Writes `value` over the value, like `*place = value`.
   fn set(&mut self, value: impl Emit<T>);
 
   /// Writes `value` over the value and returns the old one, like `mem::replace`.
-  fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T>;
+  fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T, S>;
 
   /// Writes over the value what `f` builds from the old one, which moves into it. See
   /// `update` on the handles of `#[flat]` types.
-  fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T>) -> E);
+  fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T, S>) -> E);
 }
 
 /// Implements [`Handle`] for a handle that wraps the `Raw` of its place in `.0`.
 macro_rules! handle {
   ($([$($g:tt)*] $handle:ty => $t:ty;)*) => {$(
-    impl<'e, $($g)*> Handle<'e, $t> for $handle {
+    impl<'e, S: Storage + 'e, $($g)*> Handle<'e, $t, S> for $handle {
       fn set(&mut self, value: impl Emit<$t>) {
         self.0.set(value);
       }
-      fn replace(&mut self, value: impl Emit<$t>) -> Old<'e, $t> {
+      fn replace(&mut self, value: impl Emit<$t>) -> Old<'e, $t, S> {
         self.0.replace(value)
       }
-      fn update<'a, E: Emit<$t>>(&'a mut self, f: impl FnOnce(Old<'a, $t>) -> E) {
+      fn update<'a, E: Emit<$t>>(&'a mut self, f: impl FnOnce(Old<'a, $t, S>) -> E) {
         self.0.update(f);
       }
     }
@@ -280,10 +288,10 @@ macro_rules! handle {
 }
 
 handle! {
-  [T: Flat + Copy] PlainEdit<'e, T> => T;
-  [T: Flat, O: Offset] ListEdit<'e, T, O> => Near<[T], O>;
-  [T: Flat, O: Offset] OptionEdit<'e, T, O> => Option<Near<T, O>>;
-  [O: Offset] StrEdit<'e, O> => Near<str, O>;
+  [T: Flat + Copy] PlainEdit<'e, T, S> => T;
+  [T: Flat, O: Offset] ListEdit<'e, T, O, S> => Near<[T], O>;
+  [T: Flat, O: Offset] OptionEdit<'e, T, O, S> => Option<Near<T, O>>;
+  [O: Offset] StrEdit<'e, O, S> => Near<str, O>;
 }
 
 /// The handle of plain data, `Edit<'e, T>` for a number, a `bool` or an array of plain data.
@@ -293,10 +301,15 @@ handle! {
 /// handle has. The getters of handles (field methods, `at`, `push`, ..) give it as [`Plain`],
 /// whose `*` is the value.
 #[repr(transparent)]
-pub struct PlainEdit<'e, T>(Raw<'e, T>);
+pub struct PlainEdit<
+  'e,
+  T,
+  #[cfg(feature = "alloc")] S = crate::Buf<alloc::alloc::Global>,
+  #[cfg(not(feature = "alloc"))] S,
+>(Raw<'e, T, S>);
 
-impl<'e, T: Flat + Copy> PlainEdit<'e, T> {
-  pub(crate) const fn new<'a>(raw: &'a mut Raw<'e, T>) -> &'a mut Self {
+impl<'e, T: Flat + Copy, S: Storage + 'e> PlainEdit<'e, T, S> {
+  pub(crate) const fn new<'a>(raw: &'a mut Raw<'e, T, S>) -> &'a mut Self {
     // SAFETY: `PlainEdit` is a transparent wrapper.
     unsafe { &mut *(ptr::from_mut(raw) as *mut Self) }
   }
@@ -308,24 +321,24 @@ impl<'e, T: Flat + Copy> PlainEdit<'e, T> {
 
   /// Writes `value` over the value and returns the old one, like `mem::replace`; as for every
   /// handle, it is an [`Old`], which can only be written somewhere.
-  pub fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T> {
+  pub fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T, S> {
     self.0.replace(value)
   }
 
   /// Writes over the value what `f` builds from the old one.
-  pub fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T>) -> E) {
+  pub fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T, S>) -> E) {
     self.0.update(f);
   }
 }
 
-impl<T: Flat + Copy> Deref for PlainEdit<'_, T> {
+impl<'e, T: Flat + Copy, S: Storage + 'e> Deref for PlainEdit<'e, T, S> {
   type Target = T;
   fn deref(&self) -> &T {
     self.0.get()
   }
 }
 
-impl<T: Flat + Copy> DerefMut for PlainEdit<'_, T> {
+impl<'e, T: Flat + Copy, S: Storage + 'e> DerefMut for PlainEdit<'e, T, S> {
   fn deref_mut(&mut self) -> &mut T {
     self.0.get_mut()
   }
@@ -350,10 +363,16 @@ impl<T: Flat + Copy> DerefMut for PlainEdit<'_, T> {
 /// c.count().set(n * 10);
 /// assert_eq!(r.count, 20);
 /// ```
-pub struct Plain<'a, 'e, T>(&'a mut PlainEdit<'e, T>);
+pub struct Plain<
+  'a,
+  'e,
+  T,
+  #[cfg(feature = "alloc")] S = crate::Buf<alloc::alloc::Global>,
+  #[cfg(not(feature = "alloc"))] S,
+>(&'a mut PlainEdit<'e, T, S>);
 
-impl<'a, 'e, T: Flat + Copy> Plain<'a, 'e, T> {
-  pub(crate) const fn new(edit: &'a mut PlainEdit<'e, T>) -> Self {
+impl<'a, 'e, T: Flat + Copy, S: Storage + 'e> Plain<'a, 'e, T, S> {
+  pub(crate) const fn new(edit: &'a mut PlainEdit<'e, T, S>) -> Self {
     Self(edit)
   }
 
@@ -363,42 +382,42 @@ impl<'a, 'e, T: Flat + Copy> Plain<'a, 'e, T> {
   }
 
   /// Writes `value` over the value and returns the old one, like `mem::replace`.
-  pub fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T> {
+  pub fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T, S> {
     self.0.replace(value)
   }
 
   /// Writes over the value what `f` builds from the old one.
-  pub fn update<'b, E: Emit<T>>(&'b mut self, f: impl FnOnce(Old<'b, T>) -> E) {
+  pub fn update<'b, E: Emit<T>>(&'b mut self, f: impl FnOnce(Old<'b, T, S>) -> E) {
     self.0.update(f);
   }
 
-  /// The handle of the place, `&mut Edit<'e, T>`, as other places are given.
+  /// The handle of the place, `&mut Edit<'e, T, S>`, as other places are given.
   #[must_use]
-  pub const fn edit(self) -> &'a mut PlainEdit<'e, T> {
+  pub const fn edit(self) -> &'a mut PlainEdit<'e, T, S> {
     self.0
   }
 }
 
-impl<'e, T: Flat + Copy> Handle<'e, T> for Plain<'_, 'e, T> {
+impl<'e, T: Flat + Copy, S: Storage + 'e> Handle<'e, T, S> for Plain<'_, 'e, T, S> {
   fn set(&mut self, value: impl Emit<T>) {
     self.0.set(value);
   }
-  fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T> {
+  fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T, S> {
     self.0.replace(value)
   }
-  fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T>) -> E) {
+  fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T, S>) -> E) {
     self.0.update(f);
   }
 }
 
-impl<T: Flat + Copy> Deref for Plain<'_, '_, T> {
+impl<'e, T: Flat + Copy, S: Storage + 'e> Deref for Plain<'_, 'e, T, S> {
   type Target = T;
   fn deref(&self) -> &T {
     self.0
   }
 }
 
-impl<T: Flat + Copy> DerefMut for Plain<'_, '_, T> {
+impl<'e, T: Flat + Copy, S: Storage + 'e> DerefMut for Plain<'_, 'e, T, S> {
   fn deref_mut(&mut self) -> &mut T {
     self.0
   }
@@ -425,24 +444,30 @@ impl<T: Flat + Copy> DerefMut for Plain<'_, '_, T> {
 /// e.set(Expr::neg(old));              // wrap: the old value moves under the new one
 /// assert!(matches!(&*r, Expr::Neg(e) if matches!(**e, Expr::Lit(3))));
 /// ```
-pub struct Old<'e, T> {
-  /// The `me` of its region's buffer.
-  buf: *mut Buf,
+pub struct Old<
+  'e,
+  T,
+  #[cfg(feature = "alloc")] S = crate::Buf<alloc::alloc::Global>,
+  #[cfg(not(feature = "alloc"))] S,
+> {
+  /// The `me` of its region.
+  buf: *mut Bump<S>,
   at: usize,
   _e: PhantomData<(&'e mut (), T)>,
 }
 
 // SAFETY: in its own region the value moves: its bytes are copied with re-aimed pointers, and
 // nothing else owns its pointees (I4, I5). Anywhere else it is a deep copy from its own region,
-// which is borrowed for `'e` and where nothing writes over it (I5).
-unsafe impl<T: Flat> Emit<T> for Old<'_, T> {
-  unsafe fn emit(self, sink: &mut Sink, at: usize) {
+// which is borrowed for `'e` and where nothing writes over it (I5). The sink is of its own region
+// if it is at the address of that region's `Bump`, which no other `Bump` shares.
+unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
+  unsafe fn emit<Z: Storage>(self, sink: &mut Sink<Z>, at: usize) {
     // SAFETY: `at` is allocated for a `T`; `buf` is live while `'_` is.
     unsafe {
-      if ptr::eq(self.buf, sink.buf()) {
-        relocate::<T>(self.buf, self.at, at);
+      if ptr::addr_eq(self.buf, sink.buf()) {
+        relocate::<T, Z>(sink.buf(), self.at, at);
       } else {
-        write_copy(&*(*self.buf).base().add(self.at).cast::<T>(), sink, at);
+        write_copy(&*Bump::ptr(self.buf).add(self.at).cast::<T>(), sink, at);
       }
     }
   }
@@ -466,30 +491,37 @@ unsafe impl<T: Flat> Emit<T> for Old<'_, T> {
 /// assert_eq!(r.items[..], [1, 2, 3, 4]);
 /// ```
 #[repr(transparent)]
-pub struct ListEdit<'e, T, O: Offset = i32>(Raw<'e, Near<[T], O>>);
+pub struct ListEdit<
+  'e,
+  T,
+  #[cfg(feature = "alloc")] O: Offset = i32,
+  #[cfg(feature = "alloc")] S = crate::Buf<alloc::alloc::Global>,
+  #[cfg(not(feature = "alloc"))] O: Offset,
+  #[cfg(not(feature = "alloc"))] S,
+>(Raw<'e, Near<[T], O>, S>);
 
-impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
-  pub(crate) const fn new<'a>(raw: &'a mut Raw<'e, Near<[T], O>>) -> &'a mut Self {
+impl<'e, T: Flat, O: Offset, S: Storage + 'e> ListEdit<'e, T, O, S> {
+  pub(crate) const fn new<'a>(raw: &'a mut Raw<'e, Near<[T], O>, S>) -> &'a mut Self {
     // SAFETY: `ListEdit` is a transparent wrapper.
     unsafe { &mut *(ptr::from_mut(raw) as *mut Self) }
   }
 
   /// The buffer, and the list as it is now.
-  fn list(&self) -> (*mut Buf, List<O>) {
+  fn list(&self) -> (*mut Bump<S>, List<O>) {
     let buf = self.0.buf();
     // SAFETY: the handle designates a `Near<[T]>`.
     (buf, unsafe { List::read(buf, self.0.at()) })
   }
 
   /// Writes `value` into the spare room after the elements, growing the list if it is full.
-  fn stage(&mut self, value: impl Emit<T>) -> (*mut Buf, List<O>) {
+  fn stage(&mut self, value: impl Emit<T>) -> (*mut Bump<S>, List<O>) {
     let (buf, mut list) = self.list();
     // SAFETY: `buf` is the edit's `me`.
     let mut sink = unsafe { Sink::new(buf) };
     // SAFETY: `list` is the list the handle points to; if it moved, the handle's pointer is
     // aimed at the new block, which has all the elements.
     unsafe {
-      if list.reserve::<T>(&mut sink) {
+      if list.reserve::<T, S>(&mut sink) {
         sink.link::<O>(self.0.at(), list.head);
       }
     }
@@ -502,7 +534,7 @@ impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
   ///
   /// # Safety
   /// The first `len` elements of `list` are valid.
-  unsafe fn set_len(buf: *mut Buf, list: &List<O>, len: usize) {
+  unsafe fn set_len(buf: *mut Bump<S>, list: &List<O>, len: usize) {
     // SAFETY: per the caller.
     unsafe { Sink::new(buf).write_len::<O>(list.head, len) }
   }
@@ -521,7 +553,7 @@ impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
   /// r.edit().insts().push(Inst::new(1, ())).args().push(10);
   /// assert_eq!((r.insts[0].op, &r.insts[0].args[..]), (1, &[10][..]));
   /// ```
-  pub fn push(&mut self, value: impl Emit<T>) -> T::Ref<'_, 'e> {
+  pub fn push(&mut self, value: impl Emit<T>) -> T::Ref<'_, 'e, S> {
     let (buf, list) = self.stage(value);
     let at = list.elem::<T>(list.len);
     // SAFETY: the element is complete; the new handle borrows this one.
@@ -547,7 +579,7 @@ impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
   /// r.edit().names().insert(1, "b");
   /// assert_eq!(r.names.iter().map(|s| &**s).collect::<Vec<_>>(), ["a", "b", "c"]);
   /// ```
-  pub fn insert(&mut self, index: usize, value: impl Emit<T>) -> T::Ref<'_, 'e> {
+  pub fn insert(&mut self, index: usize, value: impl Emit<T>) -> T::Ref<'_, 'e, S> {
     let len = self.len();
     assert!(index <= len, "insertion index (is {index}) should be <= len (is {len})");
     let (buf, list) = self.stage(value);
@@ -556,8 +588,8 @@ impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
     // one into the room it leaves, then it moves to `index`, and only then is the length
     // written. Moves cannot panic.
     unsafe {
-      let v = stash::<T>(buf, staged);
-      move_elems::<T>(buf, at, list.elem::<T>(index + 1), len - index);
+      let v = stash::<T, S>(buf, staged);
+      move_elems::<T, S>(buf, at, list.elem::<T>(index + 1), len - index);
       unstash(buf, &v, staged, at);
       Self::set_len(buf, &list, len + 1);
       T::reference(T::edit(buf, at))
@@ -581,15 +613,15 @@ impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
   /// lists.b().push(x);           // the string moves to the other list
   /// assert_eq!((r.a.len(), &*r.b[0]), (1, "x"));
   /// ```
-  pub fn remove(&mut self, index: usize) -> Old<'e, T> {
+  pub fn remove(&mut self, index: usize) -> Old<'e, T, S> {
     let (buf, list) = self.list();
     let len = list.len;
     assert!(index < len, "removal index (is {index}) should be < len (is {len})");
     // SAFETY: the element moves out to fresh bytes; the later elements move down over its
     // slot; then the length shrinks.
     unsafe {
-      let kept = detach::<T>(buf, list.elem::<T>(index));
-      move_elems::<T>(buf, list.elem::<T>(index + 1), list.elem::<T>(index), len - index - 1);
+      let kept = detach::<T, S>(buf, list.elem::<T>(index));
+      move_elems::<T, S>(buf, list.elem::<T>(index + 1), list.elem::<T>(index), len - index - 1);
       Self::set_len(buf, &list, len - 1);
       Old { buf, at: kept, _e: PhantomData }
     }
@@ -618,8 +650,8 @@ impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
       let (pa, pb) = (list.elem::<T>(a), list.elem::<T>(b));
       // SAFETY: both elements are valid; `a` is read first, then each takes the other's place.
       unsafe {
-        let v = stash::<T>(buf, pa);
-        relocate::<T>(buf, pb, pa);
+        let v = stash::<T, S>(buf, pa);
+        relocate::<T, S>(buf, pb, pa);
         unstash(buf, &v, pa, pb);
       }
     }
@@ -662,33 +694,33 @@ impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
   /// ```
   pub fn retain(&mut self, mut f: impl FnMut(&T) -> bool) {
     /// Moves the unvisited elements down and writes the length, also when `f` unwinds.
-    struct Compact<T: Flat, O: Offset> {
-      buf: *mut Buf,
+    struct Compact<T: Flat, O: Offset, S: Storage> {
+      buf: *mut Bump<S>,
       list: List<O>,
       read: usize,
       write: usize,
       _t: PhantomData<T>,
     }
-    impl<T: Flat, O: Offset> Drop for Compact<T, O> {
+    impl<T: Flat, O: Offset, S: Storage> Drop for Compact<T, O, S> {
       fn drop(&mut self) {
         let Self { buf, ref list, read, write, .. } = *self;
         let rest = list.len - read;
         // SAFETY: the elements before `write` are kept, those from `read` are unvisited.
         unsafe {
-          move_elems::<T>(buf, list.elem::<T>(read), list.elem::<T>(write), rest);
-          ListEdit::<T, O>::set_len(buf, list, write + rest);
+          move_elems::<T, S>(buf, list.elem::<T>(read), list.elem::<T>(write), rest);
+          ListEdit::<T, O, S>::set_len(buf, list, write + rest);
         }
       }
     }
     let (buf, list) = self.list();
-    let mut g = Compact::<T, O> { buf, list, read: 0, write: 0, _t: PhantomData };
+    let mut g = Compact::<T, O, S> { buf, list, read: 0, write: 0, _t: PhantomData };
     while g.read < g.list.len {
       let at = g.list.elem::<T>(g.read);
       // SAFETY: a valid element; the reference ends before anything is written.
-      if f(unsafe { &*(*buf).base().add(at).cast::<T>() }) {
+      if f(unsafe { &*Bump::ptr(buf).add(at).cast::<T>() }) {
         if g.read != g.write {
           // SAFETY: moves a kept element down over an element already moved or dropped.
-          unsafe { relocate::<T>(buf, at, g.list.elem::<T>(g.write)) };
+          unsafe { relocate::<T, S>(buf, at, g.list.elem::<T>(g.write)) };
         }
         g.write += 1;
       }
@@ -715,7 +747,7 @@ impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
   /// inst.args().push(11);
   /// assert_eq!((r.insts[0].op, &r.insts[0].args[..]), (2, &[10, 11][..]));
   /// ```
-  pub fn at(&mut self, index: usize) -> T::Ref<'_, 'e> {
+  pub fn at(&mut self, index: usize) -> T::Ref<'_, 'e, S> {
     let len = self.len();
     self
       .try_at(index)
@@ -739,7 +771,7 @@ impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
   /// assert!(names.try_at(1).is_none());
   /// assert_eq!(&*r.names[0], "b");
   /// ```
-  pub fn try_at(&mut self, index: usize) -> Option<T::Ref<'_, 'e>> {
+  pub fn try_at(&mut self, index: usize) -> Option<T::Ref<'_, 'e, S>> {
     let (buf, list) = self.list();
     // SAFETY: a valid element; the new handle borrows this one.
     (index < list.len).then(|| unsafe { T::reference(T::edit(buf, list.elem::<T>(index))) })
@@ -776,7 +808,7 @@ impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
   /// p.a().set(b);
   /// assert_eq!((&r.a[..], &r.b[..]), (&[3][..], &[1, 2][..]));
   /// ```
-  pub fn replace(&mut self, value: impl Emit<Near<[T], O>>) -> Old<'e, Near<[T], O>> {
+  pub fn replace(&mut self, value: impl Emit<Near<[T], O>>) -> Old<'e, Near<[T], O>, S> {
     self.0.replace(value)
   }
 
@@ -795,13 +827,13 @@ impl<'e, T: Flat, O: Offset> ListEdit<'e, T, O> {
   /// ```
   pub fn update<'a, E: Emit<Near<[T], O>>>(
     &'a mut self,
-    f: impl FnOnce(Old<'a, Near<[T], O>>) -> E,
+    f: impl FnOnce(Old<'a, Near<[T], O>, S>) -> E,
   ) {
     self.0.update(f);
   }
 }
 
-impl<T: Flat, O: Offset> ListEdit<'_, T, O> {
+impl<'e, T: Flat, O: Offset, S: Storage + 'e> ListEdit<'e, T, O, S> {
   /// The elements, pinned, all at once: a view for reading and for writing plain data, in
   /// which nothing can be pushed, built or moved. See `pin` on the handles of `#[flat]` types.
   ///
@@ -822,20 +854,20 @@ impl<T: Flat, O: Offset> ListEdit<'_, T, O> {
   }
 }
 
-impl<T: Flat, O: Offset> Deref for ListEdit<'_, T, O> {
+impl<'e, T: Flat, O: Offset, S: Storage + 'e> Deref for ListEdit<'e, T, O, S> {
   type Target = [T];
   fn deref(&self) -> &[T] {
     self.0.get()
   }
 }
 
-impl<T: Flat + Copy, O: Offset> DerefMut for ListEdit<'_, T, O> {
+impl<'e, T: Flat + Copy, O: Offset, S: Storage + 'e> DerefMut for ListEdit<'e, T, O, S> {
   fn deref_mut(&mut self) -> &mut [T] {
     self.0.handed::<T>();
     let (buf, list) = self.list();
     // SAFETY: the `len` elements are valid, have no pointers since `T: Copy`, and are borrowed
     // through this handle.
-    unsafe { slice::from_raw_parts_mut((*buf).ptr().add(list.elem::<T>(0)).cast(), list.len) }
+    unsafe { slice::from_raw_parts_mut(Bump::ptr(buf).add(list.elem::<T>(0)).cast(), list.len) }
   }
 }
 
@@ -856,10 +888,17 @@ impl<T: Flat + Copy, O: Offset> DerefMut for ListEdit<'_, T, O> {
 /// assert_eq!(r.next.as_ref().map(|n| n.value), Some(3));
 /// ```
 #[repr(transparent)]
-pub struct OptionEdit<'e, T, O: Offset = i32>(Raw<'e, Option<Near<T, O>>>);
+pub struct OptionEdit<
+  'e,
+  T,
+  #[cfg(feature = "alloc")] O: Offset = i32,
+  #[cfg(feature = "alloc")] S = crate::Buf<alloc::alloc::Global>,
+  #[cfg(not(feature = "alloc"))] O: Offset,
+  #[cfg(not(feature = "alloc"))] S,
+>(Raw<'e, Option<Near<T, O>>, S>);
 
-impl<'e, T: Flat, O: Offset> OptionEdit<'e, T, O> {
-  pub(crate) const fn new<'a>(raw: &'a mut Raw<'e, Option<Near<T, O>>>) -> &'a mut Self {
+impl<'e, T: Flat, O: Offset, S: Storage + 'e> OptionEdit<'e, T, O, S> {
+  pub(crate) const fn new<'a>(raw: &'a mut Raw<'e, Option<Near<T, O>>, S>) -> &'a mut Self {
     // SAFETY: `OptionEdit` is a transparent wrapper.
     unsafe { &mut *(ptr::from_mut(raw) as *mut Self) }
   }
@@ -879,7 +918,7 @@ impl<'e, T: Flat, O: Offset> OptionEdit<'e, T, O> {
   /// }
   /// assert_eq!(r.next.as_ref().unwrap().value, 20);
   /// ```
-  pub fn as_mut(&mut self) -> Option<T::Ref<'_, 'e>> {
+  pub fn as_mut(&mut self) -> Option<T::Ref<'_, 'e, S>> {
     // SAFETY: a `Some` holds a `Near<T>` at offset 0.
     self.0.get().is_some().then(|| T::reference(unsafe { self.0.field::<Near<T, O>>(0) }))
   }
@@ -897,7 +936,7 @@ impl<'e, T: Flat, O: Offset> OptionEdit<'e, T, O> {
   /// r.edit().next().insert(Node::new(2, None)).next().insert(Node::new(3, None));
   /// assert_eq!(r.next.as_ref().unwrap().next.as_ref().unwrap().value, 3);
   /// ```
-  pub fn insert(&mut self, value: impl Emit<T>) -> T::Ref<'_, 'e> {
+  pub fn insert(&mut self, value: impl Emit<T>) -> T::Ref<'_, 'e, S> {
     fits_behind::<T, O>();
     let (buf, at) = (self.0.buf(), self.0.at());
     // SAFETY: `buf` is the edit's `me`; the pointee is complete before the pointer is written,
@@ -926,12 +965,12 @@ impl<'e, T: Flat, O: Offset> OptionEdit<'e, T, O> {
   /// let next = r.next.as_ref().unwrap();
   /// assert_eq!((next.value, next.next.as_ref().unwrap().value), (3, 2));
   /// ```
-  pub fn take(&mut self) -> Option<Old<'e, T>> {
+  pub fn take(&mut self) -> Option<Old<'e, T, S>> {
     let (buf, at) = (self.0.buf(), self.0.at());
     self.0.get().is_some().then(|| {
       // SAFETY: the place holds a pointer to a `T`, which nothing reaches once it is cleared.
       unsafe {
-        let pointee = aim::<O>(buf, at);
+        let pointee = aim::<O, S>(buf, at);
         Sink::new(buf).write(at, O::from_isize(0));
         Old { buf, at: pointee, _e: PhantomData }
       }
@@ -956,7 +995,10 @@ impl<'e, T: Flat, O: Offset> OptionEdit<'e, T, O> {
 
   /// Replaces the pointer with `value` and returns the old one, like `mem::replace`; `take`
   /// returns the pointee instead.
-  pub fn replace(&mut self, value: impl Emit<Option<Near<T, O>>>) -> Old<'e, Option<Near<T, O>>> {
+  pub fn replace(
+    &mut self,
+    value: impl Emit<Option<Near<T, O>>>,
+  ) -> Old<'e, Option<Near<T, O>>, S> {
     self.0.replace(value)
   }
 
@@ -976,13 +1018,13 @@ impl<'e, T: Flat, O: Offset> OptionEdit<'e, T, O> {
   /// ```
   pub fn update<'a, E: Emit<Option<Near<T, O>>>>(
     &'a mut self,
-    f: impl FnOnce(Old<'a, Option<Near<T, O>>>) -> E,
+    f: impl FnOnce(Old<'a, Option<Near<T, O>>, S>) -> E,
   ) {
     self.0.update(f);
   }
 }
 
-impl<T: Flat, O: Offset> Deref for OptionEdit<'_, T, O> {
+impl<'e, T: Flat, O: Offset, S: Storage + 'e> Deref for OptionEdit<'e, T, O, S> {
   type Target = Option<Near<T, O>>;
   fn deref(&self) -> &Option<Near<T, O>> {
     self.0.get()
@@ -1004,10 +1046,16 @@ impl<T: Flat, O: Offset> Deref for OptionEdit<'_, T, O> {
 /// assert_eq!(&*r.name, "g");
 /// ```
 #[repr(transparent)]
-pub struct StrEdit<'e, O: Offset = i32>(Raw<'e, Near<str, O>>);
+pub struct StrEdit<
+  'e,
+  #[cfg(feature = "alloc")] O: Offset = i32,
+  #[cfg(feature = "alloc")] S = crate::Buf<alloc::alloc::Global>,
+  #[cfg(not(feature = "alloc"))] O: Offset,
+  #[cfg(not(feature = "alloc"))] S,
+>(Raw<'e, Near<str, O>, S>);
 
-impl<'e, O: Offset> StrEdit<'e, O> {
-  pub(crate) const fn new<'a>(raw: &'a mut Raw<'e, Near<str, O>>) -> &'a mut Self {
+impl<'e, O: Offset, S: Storage + 'e> StrEdit<'e, O, S> {
+  pub(crate) const fn new<'a>(raw: &'a mut Raw<'e, Near<str, O>, S>) -> &'a mut Self {
     // SAFETY: `StrEdit` is a transparent wrapper.
     unsafe { &mut *(ptr::from_mut(raw) as *mut Self) }
   }
@@ -1042,7 +1090,7 @@ impl<'e, O: Offset> StrEdit<'e, O> {
   /// f.alias().set(name);
   /// assert_eq!((&*r.name, &*r.alias), ("main", "f"));
   /// ```
-  pub fn replace(&mut self, value: impl Emit<Near<str, O>>) -> Old<'e, Near<str, O>> {
+  pub fn replace(&mut self, value: impl Emit<Near<str, O>>) -> Old<'e, Near<str, O>, S> {
     self.0.replace(value)
   }
 
@@ -1060,13 +1108,13 @@ impl<'e, O: Offset> StrEdit<'e, O> {
   /// ```
   pub fn update<'a, E: Emit<Near<str, O>>>(
     &'a mut self,
-    f: impl FnOnce(Old<'a, Near<str, O>>) -> E,
+    f: impl FnOnce(Old<'a, Near<str, O>, S>) -> E,
   ) {
     self.0.update(f);
   }
 }
 
-impl<O: Offset> Deref for StrEdit<'_, O> {
+impl<'e, O: Offset, S: Storage + 'e> Deref for StrEdit<'e, O, S> {
   type Target = str;
   fn deref(&self) -> &str {
     self.0.get()

@@ -1,7 +1,9 @@
 use core::fmt;
+#[cfg(not(feature = "alloc"))]
+use core::mem::MaybeUninit;
 
 use crate::{
-  Flat,
+  Flat, Storage,
   flat::{Sink, fits, limit},
 };
 
@@ -11,7 +13,7 @@ use crate::{
 /// ```
 /// use core::mem::MaybeUninit;
 ///
-/// use nearest::{Error, Fixed, Near, Region, flat, puns};
+/// use nearest::{Error, Near, Region, Word, flat, puns};
 ///
 /// #[flat]
 /// struct Msg { id: u8, body: Near<str> }
@@ -21,10 +23,10 @@ use crate::{
 /// let cut = Region::<Msg>::from_bytes(&bytes[..bytes.len() - 1]);
 /// // The text, cut short: refused at its pointer, after the byte of `id`.
 /// assert_eq!(cut.err(), Some(Error::Invalid(puns::Error::Validity { at: 4 })));
-/// let mut small = [MaybeUninit::uninit(); 8];
-/// let full = Region::<Msg, _>::from_bytes_in(bytes, Fixed::new(&mut small));
+/// let mut small = [MaybeUninit::<Word>::uninit(); 1];
+/// let full = Region::<Msg, _>::from_bytes_in(bytes, &mut small[..]);
 /// assert_eq!(full.err(), Some(Error::Alloc)); // a valid image, larger than 8 bytes
-/// assert_eq!(Error::Alloc.to_string(), "the allocator did not give the block of the region");
+/// assert_eq!(Error::Alloc.to_string(), "the storage did not give the bytes of the region");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -32,7 +34,7 @@ pub enum Error {
   /// ([`puns::from_head`]). [`puns::Error::Size`] also for bytes longer than the limit of the
   /// root (see [`Offset`](crate::Offset)).
   Invalid(puns::Error),
-  /// The allocator did not give the block of the region.
+  /// The storage did not give the bytes of the region.
   Alloc,
 }
 
@@ -40,7 +42,7 @@ impl fmt::Display for Error {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Invalid(error) => write!(f, "invalid region bytes: {error}"),
-      Self::Alloc => f.write_str("the allocator did not give the block of the region"),
+      Self::Alloc => f.write_str("the storage did not give the bytes of the region"),
     }
   }
 }
@@ -79,12 +81,28 @@ impl core::error::Error for Error {}
 /// `enum Expr { Lit(i64), Add(Near<Expr>, Near<Expr>) }`, a sum whose left operand is a sum, 70
 /// deep, each with a right operand that is a sum 3 deep, stops so.
 pub const fn view<T: Flat>(bytes: &[u8]) -> Result<&T, Error> {
+  view_in::<T, Probe>(bytes)
+}
+
+/// The storage in which `view` instantiates the stores of its type: with `alloc`, the default,
+/// which a region of the type instantiates anyway.
+#[cfg(feature = "alloc")]
+type Probe = crate::Buf<alloc::alloc::Global>;
+/// The storage in which `view` instantiates the stores of its type: an empty array, which runs
+/// nothing.
+#[cfg(not(feature = "alloc"))]
+type Probe = [MaybeUninit<crate::Word>; 0];
+
+/// [`view`], which instantiates the stores of `T` in the storage `S`: a region in `S` instantiates
+/// them anyway, so a loader of such a region adds none.
+pub const fn view_in<T: Flat, S: Storage>(bytes: &[u8]) -> Result<&T, Error> {
   fits::<T>();
   // A read refuses at compile time what a build refuses: the stores of a value of `T`, which this
   // instantiates, assert at every depth where a pointer may lead (`fits_behind`). A constant
   // cannot hold that assertion: the types that a recursive type reaches lead back to it, a cycle
-  // of constants, which Rust refuses (E0391), where functions instantiate each other.
-  let _: unsafe fn(&T, &mut Sink, usize) = T::store;
+  // of constants, which Rust refuses (E0391), where functions instantiate each other. Any storage
+  // will do.
+  let _: unsafe fn(&T, &mut Sink<S>, usize) = T::store;
   if bytes.len() > limit::<T>() {
     return Err(Error::Invalid(puns::Error::Size));
   }
