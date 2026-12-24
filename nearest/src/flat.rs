@@ -1116,9 +1116,11 @@ unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> f
 }
 
 /// Implements `Emit` for tuples of every length from the given one down to `()`: as a list, and as
-/// an array of that length.
+/// an array of that length. The page of `Emit` names them in its table and lists none of them: 32
+/// impls of up to 17 parameters would hide the others.
 macro_rules! tuples {
   ($($e:ident $x:ident)*) => {
+    #[doc(hidden)]
     #[diagnostic::do_not_recommend]
     // SAFETY: as for `Seq`.
     unsafe impl<T: Flat, O: Offset, $($e: Emit<T>),*> Emit<Near<[T], O>> for ($($e,)*) {
@@ -1139,6 +1141,7 @@ macro_rules! tuples {
   };
   (@) => {};
   (@ $e:ident $x:ident $($f:ident $y:ident)*) => {
+    #[doc(hidden)]
     #[diagnostic::do_not_recommend]
     // SAFETY: writes each element of the array, which follow one another.
     unsafe impl<T: Flat, $e: Emit<T>, $($f: Emit<T>),*>
@@ -1222,6 +1225,7 @@ impl<O: Offset> List<O> {
   ///
   /// # Safety
   /// `self` is a block of `T`s in the sink's buffer whose first `len` elements are valid.
+  #[inline]
   pub unsafe fn reserve<T: Flat, S: Storage>(
     &mut self,
     sink: &mut Sink<S>,
@@ -1246,6 +1250,17 @@ impl<O: Offset> List<O> {
       }
       return false;
     }
+    // SAFETY: per the caller.
+    unsafe { self.move_block::<T, S>(sink, more) };
+    true
+  }
+
+  /// Moves the list to a new block, with room for `more` elements.
+  ///
+  /// # Safety
+  /// As for [`reserve`](Self::reserve).
+  #[cold]
+  unsafe fn move_block<T: Flat, S: Storage>(&mut self, sink: &mut Sink<S>, more: usize) {
     let cap = (self.cap * 2).max(self.len.saturating_add(more)).max(4);
     let new = Self::new::<T, _>(sink, cap);
     // SAFETY: per the caller, and the new block has room for the elements.
@@ -1254,7 +1269,6 @@ impl<O: Offset> List<O> {
       sink.write_len::<O>(new.head, self.len);
     }
     (self.head, self.cap) = (new.head, cap);
-    true
   }
 
   /// Appends the items. A list that grows where it is takes room ahead, and gives back what it did
