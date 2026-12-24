@@ -71,12 +71,12 @@ back), `Send`/`Sync` as `A`. `Near`: `Deref`, `Debug`, `Display`, `PartialEq`, `
 to the value or the pointee. Handles: `Deref`, and `DerefMut` for plain data. `Error`: `Debug`,
 `Display`, `core::error::Error`, `Clone`, `Copy`, `PartialEq`, `Eq`.
 
-Hidden: `nearest::__private::{Bump, Sink, fits, byte_tag, numbered, variant_offset, Variant}`,
-`Place::{new, field, value, value_mut}` and `Handle::place`, the plumbing of the macro (those that
-take a place without `self` do so because a method would hide one of the value, such as the `get` of
-a slice); `Near::AIMS`, which the derive of `puns` writes, and which names the aim of a `Near` for
-`puns::aim_mut`; the hidden items of `Flat` (`wrap`, `PLAIN`, `REACH`, `edit`, `store`, `shift`;
-`PLAIN` is not given: it is `Pun::LAYOUT.is_plain()` and no eager aim,
+Hidden: `nearest::__private::{Bump, Sink, fits, byte_tag, numbered, reach, variant_offset, Field,
+Variant}`, `Place::{new, field, value, value_mut}` and `Handle::place`, the plumbing of the macro
+(those that take a place without `self` do so because a method would hide one of the value, such as
+the `get` of a slice); `Near::AIMS`, which the derive of `puns` writes, and which names the aim of a
+`Near` for `puns::aim_mut`; the hidden items of `Flat` (`wrap`, `PLAIN`, `REACH`, `edit`, `store`,
+`shift`; `PLAIN` is not given: it is `Pun::LAYOUT.is_plain()` and no eager aim,
 `!Pun::LAYOUT.holds_eager_aims()`) and `Emit` (`emit`, `plain`). The trait `aim::Pointee<O>`, which
 maps the `T` of a `Near<T, O>` to the pointee of its aim, is public in a private module: a bound of
 `Near` and its `Deref` that a user cannot name or implement. So is `flat::AsSelf`, the bound of the
@@ -554,8 +554,10 @@ names is a duplicate definition).
   is renamed. A unit variant, a field or the type take no `rename`.
 - `#[flat(into)]` on a field of plain data makes its parameter `impl Into<FieldType>`, converted
   when written; rejected on a field written `Near<..>` or `Option<Near<..>>`.
-- `#[flat]` reads and strips every `#[flat(..)]` on the type, variants and fields (`take_args`);
-  unknown, repeated or misplaced arguments are errors.
+- The macro reads a struct as an enum of one variant that has no tag, so that the same code writes
+  the builders, the pinned view, the copies and the moves of both. `#[flat]` reads and strips every
+  `#[flat(..)]` on the type, variants and fields (`take_args`); unknown, repeated or misplaced
+  arguments are errors.
 - `XMut<'a, 'e, S>` has the variants of `X`, all tuple-like: a unit stays a unit; one field holds
   `Field::Ref<'a, 'e, S>` (a `Plain` for plain data); several fields hold one `&'a mut` payload
   handle with a method per field, returning its `Ref` ([two handles cannot be live at
@@ -566,20 +568,21 @@ names is a duplicate definition).
   type afterwards. So what `unsafe` code needs of it comes from the type as compiled: the offsets
   (`offset_of!`, `variant_offset`), the tags (`numbered`, or without fields a cast of the variant),
   the types of the fields.
-- The type of each field is written once for `unsafe` code, in an `impl Field<N> for X` beside `X`,
-  where a name, `Self` or a macro in it means what it means in `X`; the code that reads, moves or
-  edits a field names it by that impl. Written again inside the generated code, it could be another
-  type (`a_field_is_moved_as_the_type_that_it_has`). A closure per variant, which nothing calls,
-  makes the value from fields of these types: it compiles only if they are the types of the compiled
-  fields. Another one borrows each field of a struct, which a union refuses outside `unsafe`: so
-  they stand in a safe function, since the body of an `unsafe fn`, with the closures in it, is
-  inside. The signatures write the type again, and the compiler compares it with what the code
-  gives. `project` pins each field before it builds `XPin`, so that none goes through a `DerefMut`.
-  What an attribute can change is tested with `test-macros`, whose attribute puts any item in place
-  of the type (`tests/compile-fail/flat_becomes_*.rs`).
+- The type of each field is written once for `unsafe` code, in an `impl Field<I, K> for X` beside
+  `X`, where a name, `Self` or a macro in it means what it means in `X`; the code that reads, moves
+  or edits a field names it by that impl. Written again inside the generated code, it could be
+  another type (`a_field_is_moved_as_the_type_that_it_has`). A closure per variant, which nothing
+  calls, makes the value from fields of these types: it compiles only if they are the types of the
+  compiled fields. Another one borrows each field of a struct, which a union refuses outside
+  `unsafe`: so they stand in a safe function, since the body of an `unsafe fn`, with the closures in
+  it, is inside. The signatures write the type again, and the compiler compares it with what the
+  code gives. `project` pins each field before it builds `XPin`, so that none goes through a
+  `DerefMut`. What an attribute can change is tested with `test-macros`, whose attribute puts any
+  item in place of the type (`tests/compile-fail/flat_becomes_*.rs`).
 - Generated code calls each method by its path, never on a value: a trait of the user, in scope
-  there, can give every type a `&self` method of that name, which such a call takes before the
-  `&mut self` one of the handle.
+  there, can give every type a `&self` method of that name, which such a call takes before the `&mut
+  self` one of the handle. It names no associated type through `Self`, such as `Self::Edit`: a
+  variant can have that name.
 - Generic type parameters must be `Flat` (an `O: Offset` is). Rejected: lifetime parameters,
   unions, `cfg` on a field or a variant, `repr(packed)`, enum `repr`s other than `u8`, explicit
   discriminants, empty enums, more than 256 variants, and `#[pin_v2]`.
@@ -855,12 +858,12 @@ Files of `src/`:
   `Edit<'e, T, S>`, `__private`.
 - `storage.rs`: `Storage`, `Buf` (`layout`, `Drop`, `Clone`), `Word`, the impls for arrays and
   slices of it.
-- `flat.rs`: `ALIGN` (see [Layout](#layout)), `limit`, `aligned`, `fits`, `fits_behind`, `byte_tag`,
-  `numbered`, `variant_offset`, `Bump` (`new`, `copy_of`, `bind`, `ptr`, `base`, `alloc`, `extend`,
-  `grow`, `have`, `hold`, `Clone`), `Sink` (`link`, `write_len`), `aim`, `Flat` and `Emit` with
-  their impls (`plain!` for the numbers, those of `puns::num` too; `moved` for pointers), the deep
-  copy (`write_copy`, `write_slice`), moves (`relocate`, `detach`, `move_elems`, `swap`, `bring`,
-  `shift`), the list block `List<O>`.
+- `flat.rs`: `ALIGN` (see [Layout](#layout)), `limit`, `aligned`, `fits`, `fits_behind`, `reach`,
+  `byte_tag`, `numbered`, `variant_offset`, `Bump` (`new`, `copy_of`, `bind`, `ptr`, `base`,
+  `alloc`, `extend`, `grow`, `have`, `hold`, `Clone`), `Sink` (`link`, `write_len`), `aim`, `Flat`
+  and `Emit` with their impls (`plain!` for the numbers, those of `puns::num` too; `moved` for
+  pointers), the deep copy (`write_copy`, `write_slice`), moves (`relocate`, `detach`, `move_elems`,
+  `swap`, `bring`, `shift`), the list block `List<O>`.
 - `edit.rs`: `Place` (the core of every handle: `set`, `replace`, `update`, `swap_in`, `pin`, and
   the methods of lists and optional pointers), `Handle`, `Plain`, `Old`.
 - `aim.rs`: `Pointee<O>`, the pointee of the aim of a `Near<T, O>`, `ListLen<O>`, and the

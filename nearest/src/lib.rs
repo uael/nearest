@@ -268,16 +268,16 @@ pub type Edit<
 #[doc(hidden)]
 pub mod __private {
   use crate::Storage;
-  pub use crate::flat::{Bump, Sink, byte_tag, fits, numbered, variant_offset};
+  pub use crate::flat::{Bump, Sink, byte_tag, fits, numbered, reach, variant_offset};
 
-  /// Names the type of the field `N` of a `#[flat]` type, counted over all its variants.
-  pub trait Field<const N: usize> {
+  /// Names the type of the field `K` of the variant `I` of a `#[flat]` type. A struct is the variant 0.
+  pub trait Field<const I: usize, const K: usize> {
     /// The type, as it is written in the type.
     type Type;
   }
 
   /// Names the handle of a variant with several fields, for `XMut`.
-  pub trait Variant<const I: u8> {
+  pub trait Variant<const I: usize> {
     /// The handle, during the edit `'e`, in a region of the storage `S`.
     type Edit<'e, S: Storage + 'e>: ?Sized;
   }

@@ -12,6 +12,9 @@ struct Inst { op: u8, args: Near<[u32]> }
 struct A { x: u64 }
 #[flat]
 struct S { maybe: Option<Near<u32>> }
+/// Variants with the names of the associated types of `Flat`.
+#[flat]
+enum Named { Edit(u32), Value(Near<Named>), Ref { at: u32, sink: u32 } }
 
 /// A region is covariant in its storage: one over a longer borrow passes for one over a shorter.
 fn shorter<'a: 'b, 'b>(
@@ -81,6 +84,10 @@ fn main() {
   b.edit().insts().push(Inst::new(5, ()));
   let _ = Region::new(A::new(1));
   let _ = Region::new(S::new(Near::new(1)));
+  let mut n = Region::new(Named::value(Named::r#ref(1, 2)));
+  if let NamedMut::Value(v) = n.edit().as_mut() {
+    v.set(Named::edit(3));
+  }
 
   let mut bytes = [core::mem::MaybeUninit::<nearest::Word>::uninit(); 32];
   let mut fixed = Region::new_in(Block::new(0, (), None), &mut bytes[..]);

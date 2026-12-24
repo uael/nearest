@@ -632,7 +632,7 @@ fn near_traits() {
   assert!(a < b);
   assert_eq!(a.args.cmp(&b.args), std::cmp::Ordering::Less);
   assert_eq!(a.args.partial_cmp(&b.args), Some(std::cmp::Ordering::Less));
-  assert_eq!(hash(&a.args), hash(&r.first.args));
+  assert_eq!(hash(&a.args), hash(&a.args[..]));
   assert_ne!(a.args, b.args);
   assert_eq!(format!("{:?}", a.args), "[2]");
   assert_eq!(
@@ -643,8 +643,8 @@ fn near_traits() {
   assert_eq!(total, 5);
   let s = region(Pair::<u8, Near<str>>::new(0, "x"));
   assert_eq!(
-    (format!("{:?}", s.second), hash(&*s.second) == hash(&*s.second)),
-    ("\"x\"".into(), true)
+    (format!("{:?}", s.second), hash(&s.second)),
+    ("\"x\"".into(), hash("x"))
   );
   let e = region(Expr::neg(Expr::Lit(1)));
   let Expr::Neg(x) = &*e else { unreachable!() };
@@ -705,6 +705,7 @@ fn struct_handles() {
   *n.edit().set_() = 3;
   n.edit().replace_().set("b");
   *n.edit().r#as_mut() = 4;
+  assert_eq!(**n.edit().replace_(), *"b");
   assert_eq!((n.set, &*n.replace, n.r#as_mut), (3, "b", 4));
   let mut m = region(private::Mixed::new(1, "h"));
   *m.edit().open() = 2;
@@ -744,6 +745,10 @@ fn plain_handles_deref_mut() {
   assert!(matches!(s.edit().set(Shape::Dot), ()));
   assert!(matches!(s.edit().as_mut(), ShapeMut::Dot));
   let mut c = region(Wrap::new(0, [Color::Red, Color::Blue]));
+  c.edit()._0().set(1);
+  assert_eq!(c.0, 1);
+  c.edit()._0().update(|_| 2);
+  assert_eq!(c.0, 2);
   c.edit()._1().fill(Color::Green); // a list of plain data is a real `&mut [T]`
   assert_eq!(c.1[..], [Color::Green; 2]);
   let mut u = region(Color::Red);
@@ -926,9 +931,8 @@ fn generic_code_writes_through_a_getter() {
   use nearest::Handle;
 
   fn fill<T: Flat>(r: &mut Region<Lst<T>>, value: &T::Value) {
-    for i in 0..r.items.len() {
-      r.edit().items().at(i).set(value);
-    }
+    r.edit().items().at(0).set(value);
+    r.edit().items().at(1).update(|_| value);
   }
   let mut numbers = region(Lst::<u32>::new([1, 2]));
   let mut values = region(Lst::<Expr>::new([Expr::Lit(1), Expr::Lit(2)]));
