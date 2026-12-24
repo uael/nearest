@@ -899,6 +899,33 @@ fn option_handles() {
 // ---------------------------------------------------------------------------------------------
 // Moving
 
+/// Code generic over the stored type writes through what a getter gives: the handle of plain data,
+/// of a `#[flat]` type, of a pointee and of an optional pointer.
+#[test]
+fn generic_code_writes_through_a_getter() {
+  use nearest::Handle;
+
+  fn fill<T: Flat>(r: &mut Region<Lst<T>>, value: &T::Value) {
+    for i in 0..r.items.len() {
+      r.edit().items().at(i).set(value);
+    }
+  }
+  let mut numbers = region(Lst::<u32>::new([1, 2]));
+  let mut values = region(Lst::<Expr>::new([Expr::Lit(1), Expr::Lit(2)]));
+  let mut pointers =
+    region(Lst::<Near<Expr>>::new([Near::new(Expr::Lit(1)), Near::new(Expr::Lit(2))]));
+  let mut optional =
+    region(Lst::<Option<Near<Expr>>>::new([Near::new(Expr::Lit(1)), Near::new(Expr::Lit(2))]));
+  fill(&mut numbers, &3);
+  fill(&mut values, &Expr::Lit(4));
+  fill(&mut pointers, &Expr::Lit(5));
+  fill(&mut optional, &None);
+  assert_eq!(numbers.items[..], [3, 3]);
+  assert!(values.items.iter().map(eval).eq([4, 4]));
+  assert!(pointers.items.iter().map(|e| eval(e)).eq([5, 5]));
+  assert!(optional.items.iter().all(Option::is_none));
+}
+
 #[test]
 fn set_and_replace() {
   let mut f = func();

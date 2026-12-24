@@ -470,8 +470,8 @@ pub unsafe trait Flat: Pun + Sized + 'static {
 
   /// What the getters of handles (field methods, `at`, `push`, `as_mut`, `Region::edit`, ..) give
   /// for a place of `Self`: `&'a mut Edit<'e, Self>`, but for plain data a [`Plain`], whose `*`
-  /// is the value.
-  type Ref<'a, 'e: 'a, S: Storage + 'e>;
+  /// is the value. Code generic over the stored type writes through it by [`Handle`].
+  type Ref<'a, 'e: 'a, S: Storage + 'e>: Handle<'e, Self::Value, S>;
 
   /// The `Ref` of a handle.
   #[doc(hidden)]

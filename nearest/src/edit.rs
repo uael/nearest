@@ -339,7 +339,8 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
 }
 
 /// What every handle does, whatever the type of its place: the trait of
-/// [`Edit<'e, T>`](crate::Edit), so that code generic over the stored type writes through a handle.
+/// [`Edit<'e, T>`](crate::Edit) and of what the getters of a handle give, so that code generic over
+/// the stored type writes through a handle.
 ///
 /// Every handle has these three as its own methods too, so only such code needs the trait.
 ///
@@ -395,6 +396,12 @@ pub trait Handle<
 impl<'e, T: Flat, S: Storage + 'e> Handle<'e, T, S> for Place<'e, T, S> {
   fn place(&mut self) -> &mut Self {
     self
+  }
+}
+
+impl<'e, T: Flat, S: Storage + 'e, H: ?Sized + Handle<'e, T, S>> Handle<'e, T, S> for &mut H {
+  fn place(&mut self) -> &mut Place<'e, T, S> {
+    (**self).place()
   }
 }
 
