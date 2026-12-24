@@ -533,7 +533,7 @@ pub type Edit<
 /// Plumbing for the code [`#[flat]`](flat) generates. Not public API.
 #[doc(hidden)]
 pub mod __private {
-  pub use crate::flat::{Bump, Sink, fits};
+  pub use crate::flat::{Bump, Sink, fits, numbered, variant_offset};
   use crate::{Emit, Flat, Near, Offset, Storage};
 
   /// Names the handle of a variant with several fields, for `XMut`.

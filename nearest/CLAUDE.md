@@ -71,16 +71,16 @@ back), `Send`/`Sync` as `A`.
 the pointee. Handles: `Deref`, and `DerefMut` for plain data. `Error`: `Debug`, `Display`,
 `core::error::Error`, `Clone`, `Copy`, `PartialEq`, `Eq`.
 
-Hidden: `nearest::__private::{Bump, Sink, fits, Variant, Pointer}`, `Place::{new, field, value,
-value_mut}` and `Handle::place`, the plumbing of the macro (those that take a place without `self`
-do so because a method would hide one of the value, such as the `get` of a slice); `Near::AIMS`,
-which the derive of `puns` writes, and which names the aim of a `Near` for `puns::aim_mut`; the
-hidden items of `Flat` (`PLAIN`, `REACH`, `edit`, `store`, `shift`; `PLAIN` is not given: it is
-`Pun::LAYOUT.is_plain()` and no eager aim, `!Pun::LAYOUT.holds_eager_aims()`) and `Emit` (`emit`,
-`plain`). The trait `aim::Pointee<O>`, which maps the `T` of a `Near<T, O>` to the pointee of its
-aim, is public in a private module: a bound of `Near` and its `Deref` that a user cannot name or
-implement. So is `flat::AsSelf`, the bound of the `Deref` of a `Place` to its `T`: plain data and
-optional pointers. Nothing else is public; do not add public items.
+Hidden: `nearest::__private::{Bump, Sink, fits, numbered, variant_offset, Variant, Pointer}`,
+`Place::{new, field, value, value_mut}` and `Handle::place`, the plumbing of the macro (those that
+take a place without `self` do so because a method would hide one of the value, such as the `get` of
+a slice); `Near::AIMS`, which the derive of `puns` writes, and which names the aim of a `Near` for
+`puns::aim_mut`; the hidden items of `Flat` (`PLAIN`, `REACH`, `edit`, `store`, `shift`; `PLAIN` is
+not given: it is `Pun::LAYOUT.is_plain()` and no eager aim, `!Pun::LAYOUT.holds_eager_aims()`) and
+`Emit` (`emit`, `plain`). The trait `aim::Pointee<O>`, which maps the `T` of a `Near<T, O>` to the
+pointee of its aim, is public in a private module: a bound of `Near` and its `Deref` that a user
+cannot name or implement. So is `flat::AsSelf`, the bound of the `Deref` of a `Place` to its `T`:
+plain data and optional pointers. Nothing else is public; do not add public items.
 
 Features:
 
@@ -129,8 +129,10 @@ instantiates (building, editing, checking bytes, the unchecked loaders); the ali
   and `i64` the block itself starts so aligned; with `i16`, before 8-aligned elements, it starts
   4 bytes past a multiple of 8.
 - `#[flat]` adds `#[repr(C)]` to structs (unless already `C` or `transparent`) and `#[repr(u8)]`
-  to enums: the layout does not depend on the compiler's field order. Variant field offsets
-  come from hidden `#[repr(C)]` mirror structs `(u8, fields..)`.
+  to enums: the layout does not depend on the compiler's field order. The tag of a variant is its
+  number, which `numbered` proves of the type as compiled, and the offsets of its fields are those
+  that `puns` finds there (`variant_offset`). An enum without fields keeps the tags that the
+  compiler gives to its names, which another attribute may set, such as one for bit flags.
 - A region holds at most the limit of its root type, `limit::<T>()`: `T::REACH` (hidden `Flat`
   const: the `Offset::LIMIT`, `iN::MAX & !7`, of the narrowest pointer `T` holds by value, not
   through a pointer; `u64::MAX` without one) capped at `isize::MAX & !7`. So 32760 bytes with
@@ -322,6 +324,10 @@ Only what cannot be known before:
   growth is `max(end, 2 * cap, 64)` capped at the limit (not `clamp`, which panicked on a limit
   below 64, possible with an `Offset` of the user's).
 - **Indices.** `at`, `insert`, `remove`, `swap` panic out of bounds; `try_at` returns `None`.
+- **One use of a storage.** A storage and an allocator are code of the user, which may hold a handle
+  or an `Old` of the very region that waits for it. While a value of a region is copied into
+  another one, the region does not grow, and while it grows, no value of it is copied: both panic
+  (`Bump::hold`).
 - **Loaded bytes.** The loaders check bytes from outside (see Bytes). A region built or edited
   in the program is never checked; the `unsafe` unchecked loaders skip the check.
 
@@ -359,7 +365,8 @@ Only what cannot be known before:
   another part of the edit (Tree Borrows). `me` is only read during an edit, which borrows the
   region, so the region does not move while it is used: a move between two edits, with the bytes of
   an array storage too, finds `me` written again by the next. Never keep a `&mut Bump`/`&Bump`
-  across a call that touches the bytes; allocate before taking references into them.
+  across a call that touches the bytes or runs the code of a storage, so what grows a region takes a
+  pointer to its `Bump`; allocate before taking references into them.
 - **I9 — an edit stays on one thread.** `Place` holds a `PhantomData<(&'e mut (), T, *mut (), S)>` and
   `Old` a `*mut Bump<S>`: neither is `Send` or `Sync`. An `Old` reads its region without borrowing a
   handle (when copied into another region), so a handle on another thread could grow the buffer
@@ -487,9 +494,9 @@ For a type `X`, `#[flat]` emits, inside `const _: () = { .. }`, the `Flat` impl 
 `store` and `shift`: see Mechanics), the constructors, the handle `__NearestEdit<'e, .., S>`, for
 the storage `S` of the region (`set`, `replace`, `update`, `pin`, `Handle`, a method per struct
 field returning the field's `Ref`, `as_mut` for enums, `Deref`, `DerefMut` under `for<'a> X: Copy`),
-the mirror structs, a builder struct per variant with fields, and `X::project`; next to `X`, with
-its visibility, `XPin<'a>`, for a struct with fields `XInit<..>`, and for an enum with fields
-`XMut<'a, 'e, S>` (an item of the user's with one of those names is a duplicate definition).
+a builder struct per variant with fields, and `X::project`; next to `X`, with its visibility,
+`XPin<'a>`, for a struct with fields `XInit<..>`, and for an enum with fields `XMut<'a, 'e, S>` (an
+item of the user's with one of those names is a duplicate definition).
 
 - Constructors: `X::new(fields..)` for a struct; one function per non-unit variant, in snake
   case. They return `impl Emit<X>` (see Building): `new` an `XInit` of its parameters, and the
@@ -518,11 +525,19 @@ its visibility, `XPin<'a>`, for a struct with fields `XInit<..>`, and for an enu
 - `XMut<'a, 'e, S>` has the variants of `X`, all tuple-like: a unit stays a unit; one field holds
   `Field::Ref<'a, 'e, S>` (a `Plain` for plain data); several fields hold one `&'a mut` payload
   handle with a method per field, returning its `Ref` (two handles cannot be live at once, I3). The
-  payload handle is a `Place` of the mirror, named through `__private::Variant<I>`, with no `set` or
-  `replace`: the variant cannot change under it. An enum with only unit variants gets no `as_mut`.
+  payload handle is a `Place` of a type that is not `Flat`, named through `__private::Variant<I>`,
+  so it has no `set` or `replace`: the variant cannot change under it. An enum with only unit
+  variants gets no `as_mut`.
+- The attribute sees a type as it is written, and a `cfg` or an attribute below it may change the
+  type afterwards. So what `unsafe` code needs of it comes from the type as compiled: the offsets
+  (`offset_of!`, `variant_offset`), the tags (`numbered`, or without fields a cast of the variant),
+  the types of the fields (the body of `project`, which compiles only with them).
+- Generated code calls each method by its path, never on a value: a trait of the user, in scope
+  there, can give every type a `&self` method of that name, which such a call takes before the
+  `&mut self` one of the handle.
 - Generic type parameters must be `Flat` (an `O: Offset` is). A field written `Near<X>` or
   `Near<X, O>` is a pointer; with a type parameter as `X` the constructor writes
-  `<FieldType>::new(x)`. Rejected: lifetime parameters, unions,
+  `<FieldType>::new(x)`. Rejected: lifetime parameters, unions, `cfg` on a field or a variant,
   `repr(packed)`, enum `repr`s other than `u8`, explicit discriminants, empty enums, more than 256
   variants, and `#[pin_v2]`.
 
@@ -537,8 +552,9 @@ pub fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T>) -> E)
 An optional pointer also has `take`, which returns the pointee instead of the pointer (`replace`
 returns the old `Option<Near<T>>`). `replace` and `update` share `Place::swap_in`.
 
-- `set` keeps the old bytes of the place on the stack while the new value is written and puts
-  them back if that unwinds (I7). It allocates nothing for the old value.
+- `set` keeps the old bytes of the place on the stack while the new value is written and puts them
+  back if that unwinds (I7). They are copied as bytes, into a place that does not move: a
+  `MaybeUninit<T>` that moves loses the padding of `T`. It allocates nothing for the old value.
 - `replace` moves the old value to `size_of::<T>()` fresh bytes (`detach`: pointers re-aimed,
   pointees stay), writes the new value (a guard moves the old one back on unwind), and returns
   an `Old` designating the moved value.
@@ -662,13 +678,14 @@ a region does not move its bytes within what `reserve` made room for
 The region holds a `Bump<S>` (`flat.rs`), its facts without the type of its root: `me` (I8),
 `len`, `cap` (`[len, cap)` zero), `max` (the limit, given at creation: `limit::<T>()`, or the
 source's for `clone`),
-`loaded` (the end of the loaded image), `init`, and the storage. Handles reach the `Bump`, and
-the bytes through `S::bytes`. `Bump` is `Send`/`Sync` as its storage is, by an explicit impl; a
-region is `Send`, `Sync`, `Unpin` as its storage is (`Buf<Global>` is all three). `me` is a
-`*const Bump<S>`, so a region is covariant in its storage, as it was in its allocator, which it
-held by value: a region over a `&'a mut [..]` passes for one over a shorter borrow
-(`tests/compile-pass/baseline.rs`). A handle is behind a `&mut` and an `Old` holds a
-`*mut Bump<S>`: both are invariant in it.
+`loaded` (the end of the loaded image), `init`, `busy` (see Runtime checks), and the storage, in
+this order (`repr(C)`): so a region that a storage holds has its `Bump` at another address, by which
+an `Old` knows its region. Handles reach the `Bump`, and the bytes through `S::bytes`. `Bump` is
+`Send`/`Sync` as its storage is, by an explicit impl; a region is `Send`, `Sync`, `Unpin` as its
+storage is (`Buf<Global>` is all three). `me` is a `*const Bump<S>`, so a region is covariant in its
+storage, as it was in its allocator, which it held by value: a region over a `&'a mut [..]` passes
+for one over a shorter borrow (`tests/compile-pass/baseline.rs`). A handle is behind a `&mut` and an
+`Old` holds a `*mut Bump<S>`: both are invariant in it.
 
 - Allocating below `cap` is the hot path and calls nothing. Past it, the cold `Bump::extend`
   zeroes the next part, doubling (`max(end, 2 * cap, 64)`, at most `max` and the bytes of the
@@ -786,12 +803,12 @@ Files of `src/`:
 - `lib.rs`: crate docs, exports, `Edit<'e, T, S>`, `__private`.
 - `storage.rs`: `Storage`, `Buf` (`layout`, `Drop`, `Clone`), `Word`, the impls for arrays and
   slices of it.
-- `flat.rs`: `ALIGN` (see Layout), `limit`, `aligned`, `fits`, `fits_behind`, `Bump` (`new`,
-  `copy_of`, `bind`, `ptr`, `base`, `alloc`, `extend`, `grow`, `have`, `Clone`), `Sink` (`link`,
-  `write_len`), `aim`, `Flat` and `Emit` with their impls (`plain!` for the numbers, those of
-  `puns::num` too; `moved` for pointers), the deep copy (`write_copy`, `write_slice`),
-  moves (`relocate`, `detach`, `move_elems`, `stash`, `unstash`, `shift`), the list block
-  `List<O>`.
+- `flat.rs`: `ALIGN` (see Layout), `limit`, `aligned`, `fits`, `fits_behind`, `numbered`,
+  `variant_offset`, `Bump` (`new`, `copy_of`, `bind`, `ptr`, `base`, `alloc`, `extend`, `grow`,
+  `have`, `hold`, `Clone`), `Sink` (`link`, `write_len`), `aim`, `Flat` and `Emit` with their impls
+  (`plain!` for the numbers, those of `puns::num` too; `moved` for pointers), the deep copy
+  (`write_copy`, `write_slice`), moves (`relocate`, `detach`, `move_elems`, `swap`, `bring`,
+  `shift`), the list block `List<O>`.
 - `edit.rs`: `Place` (the core of every handle: `set`, `replace`, `update`, `swap_in`, `pin`, and
   the methods of lists and optional pointers), `Handle`, `Plain`, `Old`.
 - `aim.rs`: `Pointee<O>`, the pointee of the aim of a `Near<T, O>`, `ListLen<O>`, and the
@@ -819,8 +836,8 @@ Mechanics:
   (`move_elems`, and `relocate`, `detach` for one value) copies the bytes at once (`ptr::copy`:
   the buffer's bytes are initialized) and re-aims the pointers where they are now (`shift`, which
   calls `Flat::shift` on each value: the pointers of its fields, of its variant for an enum);
-  `insert` and `swap` keep a value's bytes aside (`stash`) and put them back re-aimed
-  (`unstash`).
+  `insert` and `swap` rotate and swap the bytes in place (`bring`, `swap`), since a value kept aside
+  would lose its padding.
 - Self-relative pointers are resolved from `&self`: valid under Tree Borrows, not Stacked
   Borrows. No pointer is made from an integer. Miri runs with `-Zmiri-tree-borrows
   -Zmiri-strict-provenance`.
