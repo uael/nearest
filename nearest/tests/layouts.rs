@@ -379,8 +379,13 @@ fn a_value_that_breaks_a_rule_is_saved_not_loaded() {
 mod shadowed_primitives {
   use nearest::{Near, Region, flat};
 
-  #[expect(non_camel_case_types, dead_code, reason = "a name that the generated code uses")]
-  type u8 = core::primitive::u16;
+  macro_rules! shadow {
+    ($($name:ident)*) => {$(
+      #[expect(non_camel_case_types, dead_code, reason = "a name that the generated code uses")]
+      type $name = ();
+    )*};
+  }
+  shadow!(u8 u16 u32 u64 usize isize);
 
   #[flat]
   #[derive(Debug, PartialEq)]
