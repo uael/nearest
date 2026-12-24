@@ -71,16 +71,17 @@ back), `Send`/`Sync` as `A`.
 the pointee. Handles: `Deref`, and `DerefMut` for plain data. `Error`: `Debug`, `Display`,
 `core::error::Error`, `Clone`, `Copy`, `PartialEq`, `Eq`.
 
-Hidden: `nearest::__private::{Bump, Sink, fits, numbered, variant_offset, Variant, Pointer}`,
-`Place::{new, field, value, value_mut}` and `Handle::place`, the plumbing of the macro (those that
-take a place without `self` do so because a method would hide one of the value, such as the `get` of
-a slice); `Near::AIMS`, which the derive of `puns` writes, and which names the aim of a `Near` for
-`puns::aim_mut`; the hidden items of `Flat` (`PLAIN`, `REACH`, `edit`, `store`, `shift`; `PLAIN` is
-not given: it is `Pun::LAYOUT.is_plain()` and no eager aim, `!Pun::LAYOUT.holds_eager_aims()`) and
-`Emit` (`emit`, `plain`). The trait `aim::Pointee<O>`, which maps the `T` of a `Near<T, O>` to the
-pointee of its aim, is public in a private module: a bound of `Near` and its `Deref` that a user
-cannot name or implement. So is `flat::AsSelf`, the bound of the `Deref` of a `Place` to its `T`:
-plain data and optional pointers. Nothing else is public; do not add public items.
+Hidden: `nearest::__private::{Bump, Sink, fits, byte_tag, numbered, variant_offset, Variant,
+Pointer}`, `Place::{new, field, value, value_mut}` and `Handle::place`, the plumbing of the macro
+(those that take a place without `self` do so because a method would hide one of the value, such as
+the `get` of a slice); `Near::AIMS`, which the derive of `puns` writes, and which names the aim of a
+`Near` for `puns::aim_mut`; the hidden items of `Flat` (`PLAIN`, `REACH`, `edit`, `store`, `shift`;
+`PLAIN` is not given: it is `Pun::LAYOUT.is_plain()` and no eager aim,
+`!Pun::LAYOUT.holds_eager_aims()`) and `Emit` (`emit`, `plain`). The trait `aim::Pointee<O>`, which
+maps the `T` of a `Near<T, O>` to the pointee of its aim, is public in a private module: a bound of
+`Near` and its `Deref` that a user cannot name or implement. So is `flat::AsSelf`, the bound of the
+`Deref` of a `Place` to its `T`: plain data and optional pointers. Nothing else is public; do not
+add public items.
 
 Features:
 
@@ -131,8 +132,9 @@ instantiates (building, editing, checking bytes, the unchecked loaders); the ali
 - `#[flat]` adds `#[repr(C)]` to structs (unless already `C` or `transparent`) and `#[repr(u8)]`
   to enums: the layout does not depend on the compiler's field order. The tag of a variant is its
   number, which `numbered` proves of the type as compiled, and the offsets of its fields are those
-  that `puns` finds there (`variant_offset`). An enum without fields keeps the tags that the
-  compiler gives to its names, which another attribute may set, such as one for bit flags.
+  that `puns` finds there (`variant_offset`). An enum without fields is one byte (`byte_tag`) and
+  keeps the tags that the compiler gives to its names, which another attribute may set, such as one
+  for bit flags.
 - A region holds at most the limit of its root type, `limit::<T>()`: `T::REACH` (hidden `Flat`
   const: the `Offset::LIMIT`, `iN::MAX & !7`, of the narrowest pointer `T` holds by value, not
   through a pointer; `u64::MAX` without one) capped at `isize::MAX & !7`. So 32760 bytes with
@@ -498,12 +500,12 @@ a builder struct per variant with fields, and `X::project`; next to `X`, with it
 `XPin<'a>`, for a struct with fields `XInit<..>`, and for an enum with fields `XMut<'a, 'e, S>` (an
 item of the user's with one of those names is a duplicate definition).
 
-- Constructors: `X::new(fields..)` for a struct; one function per non-unit variant, in snake
+- Constructors: `X::new(fields..)` for a struct; one function per variant with fields, in snake
   case. They return `impl Emit<X>` (see Building): `new` an `XInit` of its parameters, and the
-  constructor of a variant `V` a `__NearestBuildV<..>` of them, a tuple struct with a type
-  parameter per field and the same `Emit<X>` as `XInit`, which writes the tag first. Its `Emit`
-  is `#[diagnostic::do_not_recommend]`, since a user cannot name it. A closure cannot be
-  generic over the storage that `Emit::emit` is, so builders are structs.
+  constructor of a variant `V` a `__NearestBuildV<..>` of them, a tuple struct with a type parameter
+  per field and the same `Emit<X>` as `XInit`, which writes the tag first. Its `Emit` is
+  `#[diagnostic::do_not_recommend]`, since a user cannot name it. A closure cannot be generic over
+  the storage that `Emit::emit` is, so builders are structs.
 - `XInit<__F0, ..>`: for a struct with fields, a struct (tuple-like for a tuple struct) with the
   fields of `X`, each of a type parameter bounded as the parameter of `new` is (a builder of the
   field, of the pointee of a pointer, `impl Into` with `#[flat(into)]`), all with the visibility of
@@ -531,7 +533,11 @@ item of the user's with one of those names is a duplicate definition).
 - The attribute sees a type as it is written, and a `cfg` or an attribute below it may change the
   type afterwards. So what `unsafe` code needs of it comes from the type as compiled: the offsets
   (`offset_of!`, `variant_offset`), the tags (`numbered`, or without fields a cast of the variant),
-  the types of the fields (the body of `project`, which compiles only with them).
+  the types of the fields. Each scope that reads or writes a field by the type written for it (a
+  builder, `shift`, the handles) holds a closure per variant that makes the value from fields of
+  those types, and that nothing calls: it compiles only if they are the types of the compiled
+  fields, whatever a name means in that scope, such as one that the user and the macro both gave to
+  a type. `project` pins each field before it builds `XPin`, so that none goes through a `DerefMut`.
 - Generated code calls each method by its path, never on a value: a trait of the user, in scope
   there, can give every type a `&self` method of that name, which such a call takes before the
   `&mut self` one of the handle.
@@ -803,11 +809,11 @@ Files of `src/`:
 - `lib.rs`: crate docs, exports, `Edit<'e, T, S>`, `__private`.
 - `storage.rs`: `Storage`, `Buf` (`layout`, `Drop`, `Clone`), `Word`, the impls for arrays and
   slices of it.
-- `flat.rs`: `ALIGN` (see Layout), `limit`, `aligned`, `fits`, `fits_behind`, `numbered`,
-  `variant_offset`, `Bump` (`new`, `copy_of`, `bind`, `ptr`, `base`, `alloc`, `extend`, `grow`,
-  `have`, `hold`, `Clone`), `Sink` (`link`, `write_len`), `aim`, `Flat` and `Emit` with their impls
-  (`plain!` for the numbers, those of `puns::num` too; `moved` for pointers), the deep copy
-  (`write_copy`, `write_slice`), moves (`relocate`, `detach`, `move_elems`, `swap`, `bring`,
+- `flat.rs`: `ALIGN` (see Layout), `limit`, `aligned`, `fits`, `fits_behind`, `byte_tag`,
+  `numbered`, `variant_offset`, `Bump` (`new`, `copy_of`, `bind`, `ptr`, `base`, `alloc`, `extend`,
+  `grow`, `have`, `hold`, `Clone`), `Sink` (`link`, `write_len`), `aim`, `Flat` and `Emit` with
+  their impls (`plain!` for the numbers, those of `puns::num` too; `moved` for pointers), the deep
+  copy (`write_copy`, `write_slice`), moves (`relocate`, `detach`, `move_elems`, `swap`, `bring`,
   `shift`), the list block `List<O>`.
 - `edit.rs`: `Place` (the core of every handle: `set`, `replace`, `update`, `swap_in`, `pin`, and
   the methods of lists and optional pointers), `Handle`, `Plain`, `Old`.

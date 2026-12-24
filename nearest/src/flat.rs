@@ -93,6 +93,17 @@ pub const fn numbered<T: Pun, const N: usize>() {
   };
 }
 
+/// Checks that the enum `T`, which has no fields, is one byte: its tag, which `#[flat]` writes as a
+/// `u8`.
+pub const fn byte_tag<T>() {
+  const {
+    assert!(
+      size_of::<T>() == 1,
+      "a `#[flat]` enum without fields is one byte, and another attribute changed its `repr`"
+    );
+  };
+}
+
 /// The offset of a field of a variant of the enum `T`, in the type that the compiler has.
 #[must_use]
 pub const fn variant_offset<T: Pun>(variant: usize, field: usize) -> usize {
