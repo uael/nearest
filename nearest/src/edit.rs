@@ -14,7 +14,7 @@ use crate::{
   },
 };
 
-/// The handle of a place that holds plain data, a list, a string or an optional pointer.
+/// The handle of a place that holds plain data, an array, a list, a string or an optional pointer.
 ///
 /// It is the [`Edit<'e, T>`](crate::Edit) of these, during the edit `'e` of a region of the storage
 /// `S`. `#[flat]` generates the handle of its own types.
@@ -24,9 +24,10 @@ use crate::{
 ///
 /// | It holds | It reads as | Its other methods |
 /// |---|---|---|
-/// | plain data, as [`Flat`](crate::Flat) lists it: a number, a `bool`, a `char`, a `NonZero`, an array of them | the value, which it also writes | |
+/// | plain data, as [`Flat`](crate::Flat) lists it: a number, a `bool`, a `char`, a `NonZero` | the value, which it also writes | |
 /// | `Near<[T], O>` | `[T]`, which it also writes if `T` is plain data | `push`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at` |
 /// | `Near<str, O>` | `str` | |
+/// | `[T; N]` | the array, which it also writes if `T` is plain data | `at` |
 /// | `Option<Near<T, O>>` | the `Option` | `as_mut`, `insert`, `take` |
 ///
 /// # Panics
@@ -424,7 +425,7 @@ impl<'e, T: Flat, S: Storage + 'e, H: ?Sized + Handle<'e, T, S>> Handle<'e, T, S
   }
 }
 
-/// Plain data and optional pointers read as they are.
+/// Plain data, arrays and optional pointers read as they are.
 impl<'e, T: AsSelf, S: Storage + 'e> Deref for Place<'e, T, S> {
   type Target = T;
   fn deref(&self) -> &T {
@@ -438,12 +439,12 @@ impl<'e, T: AsSelf + Copy, S: Storage + 'e> DerefMut for Place<'e, T, S> {
   }
 }
 
-/// The handle of plain data, which reads and writes as the value does.
+/// The handle of a number, a `bool` or a `char`, which reads and writes as the value does.
 ///
-/// The methods of a handle return it by value for a place of plain data, so that one star reaches
-/// the value, as in `*e.count() += 1`. Bound by a pattern, it is mutable if the binding is, as in
-/// `Some(mut n) => *n += 1`. It has `set`, `replace` and `update` like every handle, and
-/// [`edit`](Self::edit) returns its [`Place`].
+/// The methods of a handle return it by value for such a place, so that one star reaches the value,
+/// as in `*e.count() += 1`. Bound by a pattern, it is mutable if the binding is, as in `Some(mut n)
+/// => *n += 1`. It has `set`, `replace` and `update` like every handle, and [`edit`](Self::edit)
+/// returns its [`Place`].
 ///
 /// # Examples
 ///
@@ -877,6 +878,40 @@ impl<'e, T: Flat + Copy, O: Offset, S: Storage + 'e> DerefMut for Place<'e, Near
     // SAFETY: the `len` elements are valid, have no pointers since `T: Copy`, and are borrowed
     // through this handle.
     unsafe { slice::from_raw_parts_mut(Bump::ptr(buf).add(list.elem::<T>(0)).cast(), list.len) }
+  }
+}
+
+/// The operations of an array.
+impl<'e, T: Flat, const N: usize, S: Storage + 'e> Place<'e, [T; N], S> {
+  /// Returns the handle of the element at `index`.
+  ///
+  /// # Panics
+  ///
+  /// If `index >= N`.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use nearest::{Near, Region, flat};
+  ///
+  /// #[flat]
+  /// struct Jump { to: u32, args: Near<[u32]> }
+  /// #[flat]
+  /// enum Term { Ret, Br(Jump), Brif(u32, [Jump; 2]) }
+  ///
+  /// let mut r = Region::new(Term::brif(7, (Jump::new(1, [5]), Jump::new(2, ()))));
+  /// if let TermMut::Brif(brif) = r.edit().as_mut() {
+  ///   let jumps = brif._1();
+  ///   *jumps.at(0).to() += 10;
+  ///   jumps.at(1).args().push(6);
+  /// }
+  /// let Term::Brif(_, [yes, no]) = &*r else { unreachable!() };
+  /// assert_eq!((yes.to, &yes.args[..], no.to, &no.args[..]), (11, &[5][..], 2, &[6][..]));
+  /// ```
+  pub fn at(&mut self, index: usize) -> T::Ref<'_, 'e, S> {
+    assert!(index < N, "index out of bounds: the len is {N} but the index is {index}");
+    // SAFETY: every array holds an element there.
+    T::reference(unsafe { Self::field::<T>(self, index * size_of::<T>()) })
   }
 }
 

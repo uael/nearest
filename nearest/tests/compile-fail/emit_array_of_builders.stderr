@@ -1,0 +1,79 @@
+error[E0277]: `[impl Emit<Jump>; 2]` cannot be written as `[Jump; 2]`
+  --> tests/compile-fail/emit_array_of_builders.rs:11:35
+   |
+11 |   let _ = Region::new(Branch::new([Jump::new(1, [5]), Jump::new(2, [6])]));
+   |                       ----------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a value, a copy or a builder of `[Jump; 2]`
+   |                       |
+   |                       required by a bound introduced by this call
+   |
+   = help: the trait `Emit<[Jump; 2]>` is not implemented for `[impl Emit<Jump>; 2]`
+   = note: for a field `Near<X>`, a constructor takes what is written as an `X`
+   = note: an optional pointer is written as `None` or `option(Some(..))`
+   = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
+   = note: an array whose elements have builders is written as a tuple of these
+help: the following other types implement trait `Emit<T>`
+  --> src/flat.rs
+   |
+   | unsafe impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`
+...
+   | unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> for [E; N] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `[E; N]`
+note: required by a bound in `_::<impl Branch>::new`
+  --> tests/compile-fail/emit_array_of_builders.rs:7:1
+   |
+ 7 | #[flat]
+   | ^^^^^^^ required by this bound in `_::<impl Branch>::new`
+   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `[impl Emit<Jump>; 2]` cannot be written as `[Jump; 2]`
+  --> tests/compile-fail/emit_array_of_builders.rs:11:23
+   |
+11 |   let _ = Region::new(Branch::new([Jump::new(1, [5]), Jump::new(2, [6])]));
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a value, a copy or a builder of `[Jump; 2]`
+   |
+   = help: the trait `Emit<[Jump; 2]>` is not implemented for `[impl Emit<Jump>; 2]`
+   = note: for a field `Near<X>`, a constructor takes what is written as an `X`
+   = note: an optional pointer is written as `None` or `option(Some(..))`
+   = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
+   = note: an array whose elements have builders is written as a tuple of these
+help: the following other types implement trait `Emit<T>`
+  --> src/flat.rs
+   |
+   | unsafe impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`
+...
+   | unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> for [E; N] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `[E; N]`
+note: required by a bound in `_::<impl Branch>::new`
+  --> tests/compile-fail/emit_array_of_builders.rs:7:1
+   |
+ 7 | #[flat]
+   | ^^^^^^^ required by this bound in `_::<impl Branch>::new`
+   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `[impl Emit<Jump>; 2]` cannot be written as `[Jump; 2]`
+  --> tests/compile-fail/emit_array_of_builders.rs:11:11
+   |
+11 |   let _ = Region::new(Branch::new([Jump::new(1, [5]), Jump::new(2, [6])]));
+   |           ^^^^^^^^^^^ not a value, a copy or a builder of `[Jump; 2]`
+   |
+   = help: the trait `Emit<[Jump; 2]>` is not implemented for `[impl Emit<Jump>; 2]`
+   = note: for a field `Near<X>`, a constructor takes what is written as an `X`
+   = note: an optional pointer is written as `None` or `option(Some(..))`
+   = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
+   = note: an array whose elements have builders is written as a tuple of these
+help: the following other types implement trait `Emit<T>`
+  --> src/flat.rs
+   |
+   | unsafe impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`
+...
+   | unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> for [E; N] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `[E; N]`
+note: required by a bound in `_::<impl Branch>::new`
+  --> tests/compile-fail/emit_array_of_builders.rs:7:1
+   |
+ 7 | #[flat]
+   | ^^^^^^^ required by this bound in `_::<impl Branch>::new`
+   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)

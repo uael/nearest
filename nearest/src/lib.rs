@@ -197,16 +197,16 @@ pub use storage::{Buf, Storage, Word};
 /// | a `#[flat]` struct | generated | one for each field, which returns the handle of the field |
 /// | a `#[flat]` enum `X` | generated | `as_mut`, if a variant has fields, which returns the handles of the fields as an `XMut` |
 /// | `Near<T>` | the handle of the `T` | |
-/// | plain data, `Near<[T]>`, `Near<str>`, `Option<Near<T>>` | [`Place`] | listed on its page |
+/// | plain data, `[T; N]`, `Near<[T]>`, `Near<str>`, `Option<Near<T>>` | [`Place`] | listed on its page |
 ///
 /// Every handle also has `set`, `replace` and `update`, and every one but a [`Plain`] has `pin`:
 /// [`Place`] documents them. A handle dereferences to the value, mutably if the value is plain data
 /// (`T: Copy`). It is neither `Send` nor `Sync`: an edit stays on one thread.
 ///
-/// A handle is a `&mut Edit<T>`, but that of plain data is a [`Plain`], so that one star reaches
-/// the value: `*c.hits() += 1`. Its [`edit`](Plain::edit) is the `&mut Edit<T>`, which has `pin`. A
-/// `#[flat]` type that is `Copy` takes two, as in `**block.term() = Term::Ret(0)`, because its
-/// handle has the methods of its fields.
+/// A handle is a `&mut Edit<T>`, but that of a number, a `bool` or a `char` is a [`Plain`], so that
+/// one star reaches the value: `*c.hits() += 1`. Its [`edit`](Plain::edit) is the `&mut Edit<T>`,
+/// which has `pin`. An array and a `#[flat]` type that is `Copy` take two, as in `**block.term() =
+/// Term::Ret(0)`, because their handles have methods that lead inside.
 ///
 /// # Lifetimes
 ///

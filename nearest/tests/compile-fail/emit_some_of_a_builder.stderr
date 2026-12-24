@@ -10,6 +10,7 @@ error[E0277]: `Option<impl Emit<Node>>` cannot be written as `Option<Near<Node>>
   = note: for a field `Near<X>`, a constructor takes what is written as an `X`
   = note: an optional pointer is written as `None` or `option(Some(..))`
   = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
+  = note: an array whose elements have builders is written as a tuple of these
   = help: the following other types implement trait `Emit<T>`:
             `&T` implements `Emit<T>`
             `&[T]` implements `Emit<Near<[T], O>>`
@@ -34,6 +35,7 @@ error[E0277]: `Option<impl Emit<Node>>` cannot be written as `Option<Near<Node>>
   = note: for a field `Near<X>`, a constructor takes what is written as an `X`
   = note: an optional pointer is written as `None` or `option(Some(..))`
   = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
+  = note: an array whose elements have builders is written as a tuple of these
   = help: the following other types implement trait `Emit<T>`:
             `&T` implements `Emit<T>`
             `&[T]` implements `Emit<Near<[T], O>>`
@@ -58,6 +60,7 @@ error[E0277]: `Option<impl Emit<Node>>` cannot be written as `Option<Near<Node>>
   = note: for a field `Near<X>`, a constructor takes what is written as an `X`
   = note: an optional pointer is written as `None` or `option(Some(..))`
   = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
+  = note: an array whose elements have builders is written as a tuple of these
   = help: the following other types implement trait `Emit<T>`:
             `&T` implements `Emit<T>`
             `&[T]` implements `Emit<Near<[T], O>>`

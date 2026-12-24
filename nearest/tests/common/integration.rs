@@ -1,5 +1,6 @@
 use std::{
   collections::hash_map::DefaultHasher,
+  convert::Infallible,
   hash::{Hash, Hasher},
   num::NonZero,
   panic::{AssertUnwindSafe, catch_unwind},
@@ -2434,6 +2435,92 @@ mod names {
   }
 
   const fn unpin<T: Unpin>() {}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Arrays, and a type without a value
+
+#[flat]
+#[derive(Debug, PartialEq)]
+struct Jump {
+  to: Near<str>,
+  args: Near<[u32]>,
+}
+
+/// The end of a block, with a variant for what a pass adds, which no other one has.
+#[flat]
+#[derive(Debug, PartialEq)]
+enum End<X = Infallible> {
+  Ret,
+  Br(Jump),
+  Brif { cond: u8, jumps: [Jump; 2] },
+  Own(X),
+}
+
+/// Each jump of an array is built, edited, moved and replaced where it is, and a move of the array
+/// keeps what its pointers lead to.
+#[test]
+fn an_array_holds_pointers() {
+  let shown = |ends: &[End]| {
+    let jump = |j: &Jump| format!("{}{:?}", &*j.to, &j.args[..]);
+    let end = |e: &End| match e {
+      End::Ret => "ret".to_string(),
+      End::Br(j) => jump(j),
+      End::Brif { cond, jumps } => format!("{cond}?{}", jumps.each_ref().map(jump).join(":")),
+      End::Own(never) => match *never {},
+    };
+    ends.iter().map(end).collect::<Vec<_>>().join(" ")
+  };
+  let mut r = region(Lst::<End>::new((
+    End::brif(1, (Jump::new("a", [1]), Jump::new("b", ()))),
+    End::Ret,
+  )));
+  let ends = r.edit().items();
+  if let EndMut::Brif(brif) = ends.at(0).as_mut() {
+    let jumps = brif.jumps();
+    for i in 0..2 {
+      jumps.at(i).args().push(7);
+    }
+    let a = jumps.at(0).replace(Jump::new("c", [2]));
+    jumps.at(1).set(a);
+  }
+  // The array moves with its element, to a new block and within it.
+  ends.insert(0, End::br(Jump::new("d", ())));
+  ends.push(End::Ret);
+  ends.push(End::Ret);
+  ends.swap(0, 1);
+  assert_eq!(shown(&r.items), "1?c[2]:a[1, 7] d[] ret ret ret");
+  // The whole array is written at once, from what leaves it.
+  if let EndMut::Brif(brif) = r.edit().items().at(0).as_mut() {
+    let jumps = brif.jumps();
+    let [c, a] = [0, 1].map(|i| jumps.at(i).replace(Jump::new("", ())));
+    jumps.set((a, c));
+    let whole = jumps.replace((Jump::new("", ()), Jump::new("", ())));
+    jumps.set(whole);
+    fails(|| jumps.set((Jump::new("x", ()), Boom)));
+    fails(|| jumps.at(2).to().set("x"));
+  }
+  assert_eq!(shown(&r.items), "1?a[1, 7]:c[2] d[] ret ret ret");
+}
+
+/// A variant with an `Infallible` is never made: the bytes of one are refused, and every other one
+/// is the same as beside a type with values.
+#[test]
+fn a_variant_without_a_value() {
+  let own = region(End::own(5u32));
+  let image = own.as_bytes().unwrap();
+  assert_eq!(view::<End<u32>, _>(image, |e| matches!(e, End::Own(5))), Ok(true));
+  let refused = nearest::Error::Invalid(nearest::puns::Error::Validity { at: 0 });
+  assert_eq!(view::<End, _>(image, |_| ()), Err(refused));
+  let mut r = region(End::<Infallible>::br(Jump::new("a", [1])));
+  match r.edit().as_mut() {
+    EndMut::Br(jump) => jump.args().push(2),
+    EndMut::Own(never) => match **never {},
+    EndMut::Ret | EndMut::Brif(_) => unreachable!(),
+  };
+  let image = compact_bytes(&r);
+  assert_eq!(view::<End, _>(&image, |e| format!("{e:?}")), Ok(format!("{:?}", *r)));
+  assert_eq!(view::<End<u32>, _>(&image, |e| matches!(e, End::Br(j) if j.args.len() == 2)), Ok(true));
 }
 
 // ---------------------------------------------------------------------------------------------

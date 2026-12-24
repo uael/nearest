@@ -1,4 +1,5 @@
 use core::{
+  convert::Infallible,
   marker::PhantomData,
   mem::{MaybeUninit, needs_drop, offset_of},
   num::NonZero,
@@ -440,8 +441,9 @@ unsafe fn read_len<O: Offset, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize
 /// |---|---|
 /// | `u8` to `u64`, `i8` to `i64`, `NonZero` of these, `f32`, `f64`, `bool`, `char` | [`Place<'e, Self, S>`] |
 /// | the numbers of [`puns::num`], but not its `NonZero` | [`Place<'e, Self, S>`] |
-/// | `[T; N]` of a `T: Flat + Copy` | [`Place<'e, Self, S>`] |
+/// | `[T; N]` of a `T: Flat` | [`Place<'e, Self, S>`] |
 /// | `Near<[T], O>`, `Near<str, O>`, `Option<Near<T, O>>` | [`Place<'e, Self, S>`] |
+/// | [`Infallible`], as a field of a variant that is never made | [`Place<'e, Self, S>`] |
 /// | `Near<T, O>` | that of the `T` |
 /// | a `#[flat]` type | generated |
 ///
@@ -502,8 +504,8 @@ pub unsafe trait Flat: Pun + Sized + 'static {
 
   /// What the methods of a handle return for a place of `Self` in it.
   ///
-  /// It is a `&'a mut` to its [`Edit`](Self::Edit), except for plain data, whose handle is given as
-  /// a [`Plain`]. Generic code writes through it by [`Handle`].
+  /// It is a `&'a mut` to its [`Edit`](Self::Edit), except for a number, a `bool` or a `char`,
+  /// whose handle is given as a [`Plain`]. Generic code writes through it by [`Handle`].
   type Ref<'a, 'e: 'a, S: Storage + 'e>: Handle<'e, Self::Value, S>;
 
   /// The `Ref` of a handle.
@@ -553,8 +555,8 @@ pub unsafe trait Flat: Pun + Sized + 'static {
   unsafe fn shift(base: *mut u8, at: usize, d: isize);
 }
 
-/// The stored types that a [`Place`] of them derefs to: plain data and optional pointers. The
-/// place of a list derefs to the slice, and the one of a string to the `str`.
+/// The stored types that a [`Place`] of them derefs to: plain data, arrays and optional pointers.
+/// The place of a list derefs to the slice, and the one of a string to the `str`.
 ///
 /// `Copy` alone cannot tell them from an optional pointer: for the compiler, `Option<Near<..>>`
 /// may become `Copy`.
@@ -678,9 +680,9 @@ pub unsafe fn move_elems<T: Flat, S: Storage>(buf: *mut Bump<S>, from: usize, to
 
 /// What [`Flat`] says of the handle of a type whose handle is a [`Place`], which the getters give
 /// as a [`Plain`] for `plain` data, and as a `&mut` for the others. `$check` is what an edit asserts
-/// of the type when compiling.
+/// of the type when compiling, if anything.
 macro_rules! place {
-  (@ $check:expr) => {
+  (@ $($check:expr)?) => {
     type Edit<'e, S: Storage + 'e> = Place<'e, Self, S>;
     type Value = Self;
     fn wrap(value: impl Emit<Self>) -> impl Emit<Self> {
@@ -690,7 +692,7 @@ macro_rules! place {
       buf: *mut Bump<S>,
       at: usize,
     ) -> &'a mut Place<'e, Self, S> {
-      $check;
+      $($check;)?
       // SAFETY: forwarded.
       unsafe { Place::new(buf, at) }
     }
@@ -704,8 +706,8 @@ macro_rules! place {
       Plain::new(edit)
     }
   };
-  ($check:expr) => {
-    place!(@ $check);
+  ($($check:expr)?) => {
+    place!(@ $($check)?);
     type Ref<'a, 'e: 'a, S: Storage + 'e> = &'a mut Place<'e, Self, S>;
     fn reference<'a, 'e: 'a, S: Storage + 'e>(
       edit: &'a mut Place<'e, Self, S>,
@@ -747,20 +749,35 @@ plain! {
   [const V: u128] u128lec<V>, u128bec<V>;
 }
 
-// SAFETY: an array is its elements, without padding between them; `Copy` elements have no
-// pointers.
-unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
-  place!(plain);
+// SAFETY: an array is its elements, without padding between them.
+unsafe impl<T: Flat, const N: usize> Flat for [T; N] {
+  place!(fits::<Self>());
+  const REACH: u64 = T::REACH;
   unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
     fits::<Self>();
     // SAFETY: the caller allocated `at` for the array. Element by element, so that the padding of
     // an element is not written.
     unsafe { write_slice(self, sink, at) }
   }
-  // `Copy` elements hold no pointer.
+  unsafe fn shift(base: *mut u8, at: usize, d: isize) {
+    for i in 0..N {
+      // SAFETY: per the caller, a valid `T` is at each of these positions.
+      unsafe { T::shift(base, at + i * size_of::<T>(), d) }
+    }
+  }
+}
+impl<T: Flat, const N: usize> AsSelf for [T; N] {}
+
+// SAFETY: it has no value, so nothing is written or read as one. `fits` refuses it at the root of a
+// region and behind a pointer, where it would have no bytes.
+unsafe impl Flat for Infallible {
+  place!();
+  unsafe fn store<S: Storage>(&self, _: &mut Sink<S>, _: usize) {
+    match *self {}
+  }
   unsafe fn shift(_: *mut u8, _: usize, _: isize) {}
 }
-impl<T: Flat + Copy, const N: usize> AsSelf for [T; N] {}
+impl AsSelf for Infallible {}
 
 // SAFETY: copies the pointee.
 unsafe impl<T: Flat, O: Offset> Flat for Near<T, O> {
@@ -890,8 +907,9 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 /// | any `T` | a `T`, a `&T` of any region, which is copied with what it points to, or an [`Old<'_, T>`](crate::Old), which moves |
 /// | `Near<T, O>` | [`Near::new(e)`](Near::new) |
 /// | `Option<Near<T, O>>` | `None`, or [`option(o)`](option) of an `Option` of a builder |
-/// | `Near<[T], O>` | an array, a tuple of up to 12 elements, `()`, a `&[T]`, or [`Near::from_iter(iter)`](Near::from_iter) |
+/// | `Near<[T], O>` | an array, a tuple of up to 16 elements, `()`, a `&[T]`, or [`Near::from_iter(iter)`](Near::from_iter) |
 /// | `Near<str, O>` | a `&str` |
+/// | `[T; N]` | a tuple of its elements, for up to 16 |
 /// | a `#[flat]` type | what its constructors return, or an `XInit { .. }` |
 ///
 /// The elements of an array, of a tuple and of an iterator are themselves anything that can be
@@ -916,6 +934,28 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 /// assert_eq!(b.parent.as_ref().map(|p| &*p.title), Some("a"));
 /// assert_eq!(b.tags[..], [1, 2]);
 /// ```
+///
+/// Each builder has a type of its own, so the arms of a `match` cannot return different ones. Write
+/// a variant that needs no builder first, then `set` the place in each arm:
+///
+/// ```
+/// use nearest::{Near, Region, flat};
+///
+/// #[flat]
+/// enum Term { Ret, Br(u32, Near<[u32]>), Call(Near<str>) }
+///
+/// #[flat]
+/// struct Block { id: u32, term: Term }
+///
+/// let mut block = Region::new(Block::new(0, Term::Ret));
+/// let term = block.edit().term();
+/// match "print" {
+///   "ret" => {}
+///   "br" => term.set(Term::br(1, [2, 3])),
+///   name => term.set(Term::call(name)),
+/// }
+/// assert!(matches!(&block.term, Term::Call(name) if **name == *"print"));
+/// ```
 // An error lists the types that implement the trait. It leaves out those of `do_not_recommend`: the
 // builders of a private type, whose functions the notes name, and the tuples, which fill the list.
 #[diagnostic::on_unimplemented(
@@ -923,7 +963,8 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
   label = "not a value, a copy or a builder of `{T}`",
   note = "for a field `Near<X>`, a constructor takes what is written as an `X`",
   note = "an optional pointer is written as `None` or `option(Some(..))`",
-  note = "a list is written as an array, a tuple, a slice or `Near::from_iter(..)`"
+  note = "a list is written as an array, a tuple, a slice or `Near::from_iter(..)`",
+  note = "an array whose elements have builders is written as a tuple of these"
 )]
 pub unsafe trait Emit<T: Flat> {
   /// Writes `self` as a `T` at `at`.
@@ -1074,7 +1115,8 @@ unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> f
   }
 }
 
-/// Implements `Emit` for tuples of every length from the given one down to `()`.
+/// Implements `Emit` for tuples of every length from the given one down to `()`: as a list, and as
+/// an array of that length.
 macro_rules! tuples {
   ($($e:ident $x:ident)*) => {
     #[diagnostic::do_not_recommend]
@@ -1093,9 +1135,28 @@ macro_rules! tuples {
     tuples!(@ $($e $x)*);
   };
   (@) => {};
-  (@ $e:ident $x:ident $($rest:tt)*) => { tuples!($($rest)*); };
+  (@ $e:ident $x:ident $($f:ident $y:ident)*) => {
+    #[diagnostic::do_not_recommend]
+    // SAFETY: writes each element of the array, which follow one another.
+    unsafe impl<T: Flat, $e: Emit<T>, $($f: Emit<T>),*>
+      Emit<[T; 1 + <[&str]>::len(&[$(stringify!($y)),*])]> for ($e, $($f,)*)
+    {
+      unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
+        let ($x, $($y,)*) = self;
+        // SAFETY: `at` is allocated for the array.
+        unsafe {
+          $x.emit(sink, at);
+          $(
+            let at = at + size_of::<T>();
+            $y.emit(sink, at);
+          )*
+        }
+      }
+    }
+    tuples!($($f $y)*);
+  };
 }
-tuples!(A a B b C c D d E e F f G g H h I i J j K k L l);
+tuples!(A a B b C c D d E e F f G g H h I i J j K k L l M m N n P p Q q);
 
 /// A list block `[cap][len][elements]` in a buffer, its lengths `O`s: `head` is the position
 /// of `len`, and `len` and `cap` are the values in use. `new` writes the capacity of a block, and
