@@ -15,11 +15,11 @@ error[E0277]: `*mut ()` cannot be sent between threads safely
    = note: required because it appears within the type `(&mut (), Row, *mut (), Buf<std::alloc::Global>)`
 note: required because it appears within the type `PhantomData<(&mut (), Row, *mut (), Buf<std::alloc::Global>)>`
   --> $RUST/core/src/marker.rs
-note: required because it appears within the type `nearest::__private::Raw<'_, Row, Buf<std::alloc::Global>>`
+note: required because it appears within the type `Place<'_, Row>`
   --> src/edit.rs
    |
-   | pub struct Raw<'e, T, S>(PhantomData<(&'e mut (), T, *mut (), S)>, [()]);
-   |            ^^^
+   | pub struct Place<
+   |            ^^^^^
 note: required because it appears within the type `__NearestEdit<'_, Buf<std::alloc::Global>>`
   --> tests/compile-fail/edit_handle_to_another_thread.rs:5:1
    |

@@ -5,11 +5,18 @@ use core::{
   ptr, slice,
 };
 
-use puns::Pun;
+use puns::{
+  Pun,
+  num::{
+    f32be, f32le, f64be, f64le, i16be, i16le, i32be, i32le, i64be, i64le, i128be, i128le, u8c,
+    u8in, u16be, u16bec, u16le, u16lec, u24be, u24bec, u24le, u24lec, u32be, u32bec, u32le, u32lec,
+    u48be, u48bec, u48le, u48lec, u64be, u64bec, u64le, u64lec, u128be, u128bec, u128le, u128lec,
+  },
+};
 
 use crate::{
   Near, Offset, Storage,
-  edit::{Handle, ListEdit, OptionEdit, Plain, PlainEdit, Raw, StrEdit},
+  edit::{Handle, Place, Plain},
   near::offset,
 };
 
@@ -93,7 +100,7 @@ pub struct Bump<S> {
   /// Every byte in use is initialized, which `as_bytes` needs. The region writes only
   /// initialized bytes, and keeps the bytes of padding, but an assignment through a `&mut` writes
   /// the padding of its value as uninitialized: handing out a `&mut` that reaches a type with
-  /// padding clears it (`Raw::handed`).
+  /// padding clears it (`Place::handed`).
   pub(crate) init: bool,
   storage: S,
 }
@@ -302,12 +309,10 @@ unsafe fn read_len<O: Offset, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize
 ///
 /// | Type | [`Edit`](Flat::Edit) |
 /// |---|---|
-/// | `u8`..`u64`, `i8`..`i64`, `f32`, `f64`, `bool`, `char`, `NonZero` integers, `puns::num` | [`PlainEdit<'e, Self, S>`] |
-/// | `[T; N]`, `T: Flat + Copy` | [`PlainEdit<'e, Self, S>`] |
+/// | `u8`..`u64`, `i8`..`i64`, `f32`, `f64`, `bool`, `char`, `NonZero` integers, `puns::num` | [`Place<'e, Self, S>`] |
+/// | `[T; N]`, `T: Flat + Copy` | [`Place<'e, Self, S>`] |
+/// | `Near<[T], O>`, `Near<str, O>`, `Option<Near<T, O>>` | [`Place<'e, Self, S>`] |
 /// | `Near<T, O>` | `Edit<'e, T, S>`, the pointee's handle |
-/// | `Near<[T], O>` | [`ListEdit<'e, T, O, S>`] |
-/// | `Near<str, O>` | [`StrEdit<'e, O, S>`] |
-/// | `Option<Near<T, O>>` | [`OptionEdit<'e, T, O, S>`] |
 /// | `#[flat]` types | generated |
 ///
 /// `S` is the [`Storage`] of the region. Every stored type is `'static`, is not aligned to more
@@ -398,6 +403,13 @@ pub unsafe trait Flat: Pun + Sized + 'static {
   #[doc(hidden)]
   unsafe fn shift(base: *mut u8, at: usize, d: isize);
 }
+
+/// The stored types that a [`Place`] of them derefs to: plain data and optional pointers. The
+/// place of a list derefs to the slice, and the one of a string to the `str`.
+///
+/// `Copy` alone cannot tell them from an optional pointer: for the compiler, `Option<Near<..>>`
+/// may become `Copy`.
+pub trait AsSelf: Flat {}
 
 /// A deep copy of `src` at `at`.
 ///
@@ -520,140 +532,78 @@ pub unsafe fn move_elems<T: Flat, S: Storage>(buf: *mut Bump<S>, from: usize, to
   }
 }
 
-/// The handle of the plain `T` at `at`.
-///
-/// # Safety
-/// As for [`Flat::edit`].
-const unsafe fn plain_edit<'a, 'e: 'a, T: Flat + Copy, S: Storage + 'e>(
-  buf: *mut Bump<S>,
-  at: usize,
-) -> &'a mut PlainEdit<'e, T, S> {
-  // SAFETY: per the caller.
-  unsafe { PlainEdit::new(Raw::new(buf, at)) }
-}
-
-/// The items of `Flat` that copy, move and check a value of plain data without padding: it is its
-/// bytes, and it holds no pointer.
-macro_rules! data {
-  () => {
-    unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
-      // SAFETY: the caller allocated `at` for `Self`, whose bytes are all initialized.
-      unsafe { sink.write(at, *self) }
+/// What [`Flat`] says of the handle of a type whose handle is a [`Place`], which the getters give
+/// as a [`Plain`] for `plain` data, and as a `&mut` for the others. `$check` is what an edit asserts
+/// of the type when compiling.
+macro_rules! place {
+  (@ $check:expr) => {
+    type Edit<'e, S: Storage + 'e> = Place<'e, Self, S>;
+    type Value = Self;
+    unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
+      buf: *mut Bump<S>,
+      at: usize,
+    ) -> &'a mut Place<'e, Self, S> {
+      $check;
+      // SAFETY: forwarded.
+      unsafe { Place::new(buf, at) }
     }
-    unsafe fn shift(_: *mut u8, _: usize, _: isize) {}
+  };
+  (plain) => {
+    place!(@ fits::<Self>());
+    type Ref<'a, 'e: 'a, S: Storage + 'e> = Plain<'a, 'e, Self, S>;
+    fn reference<'a, 'e: 'a, S: Storage + 'e>(
+      edit: &'a mut Place<'e, Self, S>,
+    ) -> Plain<'a, 'e, Self, S> {
+      Plain::new(edit)
+    }
+  };
+  ($check:expr) => {
+    place!(@ $check);
+    type Ref<'a, 'e: 'a, S: Storage + 'e> = &'a mut Place<'e, Self, S>;
+    fn reference<'a, 'e: 'a, S: Storage + 'e>(
+      edit: &'a mut Place<'e, Self, S>,
+    ) -> &'a mut Place<'e, Self, S> {
+      edit
+    }
   };
 }
 
+/// `Flat` for the numbers of Rust and of [`puns::num`], `bool` and `char`.
 macro_rules! plain {
-  ($($t:ty),*) => {$(
-    // SAFETY: primitive values have no pointers and no padding (their layouts say so).
-    unsafe impl Flat for $t {
-      type Edit<'e, S: Storage + 'e> = PlainEdit<'e, Self, S>;
-      type Value = Self;
-      type Ref<'a, 'e: 'a, S: Storage + 'e> = Plain<'a, 'e, Self, S>;
-      fn reference<'a, 'e: 'a, S: Storage + 'e>(
-        edit: &'a mut PlainEdit<'e, Self, S>,
-      ) -> Plain<'a, 'e, Self, S> {
-        Plain::new(edit)
+  ([$($generics:tt)*] $t:ty) => {
+    // SAFETY: no pointers and no padding, as its layout says. Where only some bit patterns are
+    // values, the layout says that too, and loading checks it; a `&mut Self` is given only for a
+    // valid `Self`, and writes only a `Self`.
+    unsafe impl<$($generics)*> Flat for $t {
+      place!(plain);
+      unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
+        // SAFETY: the caller allocated `at` for `Self`, whose bytes are all initialized.
+        unsafe { sink.write(at, *self) }
       }
-      unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
-        buf: *mut Bump<S>,
-        at: usize,
-      ) -> &'a mut PlainEdit<'e, Self, S> {
-        // SAFETY: forwarded.
-        unsafe { plain_edit(buf, at) }
-      }
-      data!();
+      unsafe fn shift(_: *mut u8, _: usize, _: isize) {}
     }
-  )*};
+    impl<$($generics)*> AsSelf for $t {}
+  };
+  ($($generics:tt $($t:ty),+;)+) => {$($(plain!($generics $t);)+)+};
 }
 plain! {
-  u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool, char,
-  NonZero<u8>, NonZero<u16>, NonZero<u32>, NonZero<u64>,
-  NonZero<i8>, NonZero<i16>, NonZero<i32>, NonZero<i64>
-}
-
-/// `Flat` for the numbers of [`puns::num`], which are byte arrays: of every byte order, and of
-/// given values.
-mod num {
-  use puns::num::{
-    f32be, f32le, f64be, f64le, i16be, i16le, i32be, i32le, i64be, i64le, i128be, i128le, u8c,
-    u8in, u16be, u16bec, u16le, u16lec, u24be, u24bec, u24le, u24lec, u32be, u32bec, u32le, u32lec,
-    u48be, u48bec, u48le, u48lec, u64be, u64bec, u64le, u64lec, u128be, u128bec, u128le, u128lec,
-  };
-
-  use super::{Bump, Flat, Sink, plain_edit};
-  use crate::{
-    Storage,
-    edit::{Plain, PlainEdit},
-  };
-
-  macro_rules! numbers {
-    ($([$($generics:tt)*] $t:ty;)+) => {$(
-      // SAFETY: a byte array (`puns::num`): no pointers, no padding; every bit pattern is a value,
-      // or only those that its constructors make, which its layout tells and loading checks. A
-      // `&mut Self` is given only for a valid `Self`, through which only a `Self` is written.
-      unsafe impl<$($generics)*> Flat for $t {
-        type Edit<'e, S: Storage + 'e> = PlainEdit<'e, Self, S>;
-        type Value = Self;
-        type Ref<'a, 'e: 'a, S: Storage + 'e> = Plain<'a, 'e, Self, S>;
-        fn reference<'a, 'e: 'a, S: Storage + 'e>(
-          edit: &'a mut PlainEdit<'e, Self, S>,
-        ) -> Plain<'a, 'e, Self, S> {
-          Plain::new(edit)
-        }
-        unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
-          buf: *mut Bump<S>,
-          at: usize,
-        ) -> &'a mut PlainEdit<'e, Self, S> {
-          // SAFETY: forwarded.
-          unsafe { plain_edit(buf, at) }
-        }
-        data!();
-      }
-    )+};
-  }
-
-  numbers! {
-    [] u16le; [] u16be; [] u24le; [] u24be; [] u32le; [] u32be; [] u48le; [] u48be; [] u64le;
-    [] u64be; [] u128le; [] u128be; [] i16le; [] i16be; [] i32le; [] i32be; [] i64le; [] i64be;
-    [] i128le; [] i128be; [] f32le; [] f32be; [] f64le; [] f64be;
-    [const V: u8] u8c<V>;
-    [const MIN: u8, const MAX: u8] u8in<MIN, MAX>;
-    [const V: u16] u16lec<V>;
-    [const V: u16] u16bec<V>;
-    [const V: u32] u24lec<V>;
-    [const V: u32] u24bec<V>;
-    [const V: u32] u32lec<V>;
-    [const V: u32] u32bec<V>;
-    [const V: u64] u48lec<V>;
-    [const V: u64] u48bec<V>;
-    [const V: u64] u64lec<V>;
-    [const V: u64] u64bec<V>;
-    [const V: u128] u128lec<V>;
-    [const V: u128] u128bec<V>;
-  }
+  [] u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, bool, char;
+  [] NonZero<u8>, NonZero<u16>, NonZero<u32>, NonZero<u64>;
+  [] NonZero<i8>, NonZero<i16>, NonZero<i32>, NonZero<i64>;
+  [] u16le, u16be, u24le, u24be, u32le, u32be, u48le, u48be, u64le, u64be, u128le, u128be;
+  [] i16le, i16be, i32le, i32be, i64le, i64be, i128le, i128be, f32le, f32be, f64le, f64be;
+  [const V: u8] u8c<V>;
+  [const MIN: u8, const MAX: u8] u8in<MIN, MAX>;
+  [const V: u16] u16lec<V>, u16bec<V>;
+  [const V: u32] u24lec<V>, u24bec<V>, u32lec<V>, u32bec<V>;
+  [const V: u64] u48lec<V>, u48bec<V>, u64lec<V>, u64bec<V>;
+  [const V: u128] u128lec<V>, u128bec<V>;
 }
 
 // SAFETY: an array is its elements, without padding between them; `Copy` elements have no
 // pointers.
 unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
-  type Edit<'e, S: Storage + 'e> = PlainEdit<'e, Self, S>;
-  type Value = Self;
-  type Ref<'a, 'e: 'a, S: Storage + 'e> = Plain<'a, 'e, Self, S>;
-  fn reference<'a, 'e: 'a, S: Storage + 'e>(
-    edit: &'a mut PlainEdit<'e, Self, S>,
-  ) -> Plain<'a, 'e, Self, S> {
-    Plain::new(edit)
-  }
-  unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
-    buf: *mut Bump<S>,
-    at: usize,
-  ) -> &'a mut PlainEdit<'e, Self, S> {
-    fits::<Self>();
-    // SAFETY: forwarded.
-    unsafe { plain_edit(buf, at) }
-  }
+  place!(plain);
   unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
     fits::<Self>();
     // SAFETY: the caller allocated `at` for the array. Element by element, so that the padding of
@@ -663,6 +613,7 @@ unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
   // `Copy` elements hold no pointer.
   unsafe fn shift(_: *mut u8, _: usize, _: isize) {}
 }
+impl<T: Flat + Copy, const N: usize> AsSelf for [T; N] {}
 
 // SAFETY: copies the pointee.
 unsafe impl<T: Flat, O: Offset> Flat for Near<T, O> {
@@ -699,23 +650,8 @@ unsafe impl<T: Flat, O: Offset> Flat for Near<T, O> {
 
 // SAFETY: copies the list.
 unsafe impl<T: Flat, O: Offset> Flat for Near<[T], O> {
-  type Edit<'e, S: Storage + 'e> = ListEdit<'e, T, O, S>;
-  type Value = Self;
-  type Ref<'a, 'e: 'a, S: Storage + 'e> = &'a mut ListEdit<'e, T, O, S>;
-  fn reference<'a, 'e: 'a, S: Storage + 'e>(
-    edit: &'a mut ListEdit<'e, T, O, S>,
-  ) -> &'a mut ListEdit<'e, T, O, S> {
-    edit
-  }
+  place!(fits_behind::<T, O>());
   const REACH: u64 = O::LIMIT;
-  unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
-    buf: *mut Bump<S>,
-    at: usize,
-  ) -> &'a mut ListEdit<'e, T, O, S> {
-    fits_behind::<T, O>();
-    // SAFETY: forwarded.
-    unsafe { ListEdit::new(Raw::new(buf, at)) }
-  }
   unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
     // SAFETY: the caller allocated `at` for a `Near`; the list is copied as `&[T]` builds one.
     unsafe { Emit::<Self>::emit(&**self, sink, at) }
@@ -728,22 +664,8 @@ unsafe impl<T: Flat, O: Offset> Flat for Near<[T], O> {
 
 // SAFETY: copies the text.
 unsafe impl<O: Offset> Flat for Near<str, O> {
-  type Edit<'e, S: Storage + 'e> = StrEdit<'e, O, S>;
-  type Value = Self;
-  type Ref<'a, 'e: 'a, S: Storage + 'e> = &'a mut StrEdit<'e, O, S>;
-  fn reference<'a, 'e: 'a, S: Storage + 'e>(
-    edit: &'a mut StrEdit<'e, O, S>,
-  ) -> &'a mut StrEdit<'e, O, S> {
-    edit
-  }
+  place!(offset::<O>());
   const REACH: u64 = O::LIMIT;
-  unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
-    buf: *mut Bump<S>,
-    at: usize,
-  ) -> &'a mut StrEdit<'e, O, S> {
-    // SAFETY: forwarded.
-    unsafe { StrEdit::new(Raw::new(buf, at)) }
-  }
   unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
     // SAFETY: the caller allocated `at` for a `Near`.
     unsafe { copy_str::<O, _>(sink, at, self) }
@@ -756,23 +678,8 @@ unsafe impl<O: Offset> Flat for Near<str, O> {
 
 // SAFETY: `None` is a zero offset; `Some` is the `Near`.
 unsafe impl<T: Flat, O: Offset> Flat for Option<Near<T, O>> {
-  type Edit<'e, S: Storage + 'e> = OptionEdit<'e, T, O, S>;
-  type Value = Self;
-  type Ref<'a, 'e: 'a, S: Storage + 'e> = &'a mut OptionEdit<'e, T, O, S>;
-  fn reference<'a, 'e: 'a, S: Storage + 'e>(
-    edit: &'a mut OptionEdit<'e, T, O, S>,
-  ) -> &'a mut OptionEdit<'e, T, O, S> {
-    edit
-  }
+  place!(fits_behind::<T, O>());
   const REACH: u64 = O::LIMIT;
-  unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
-    buf: *mut Bump<S>,
-    at: usize,
-  ) -> &'a mut OptionEdit<'e, T, O, S> {
-    fits_behind::<T, O>();
-    // SAFETY: forwarded.
-    unsafe { OptionEdit::new(Raw::new(buf, at)) }
-  }
   unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
     offset::<O>();
     // SAFETY: the caller allocated `at` for a `Near`; `None` is a zero offset.
@@ -794,6 +701,7 @@ unsafe impl<T: Flat, O: Offset> Flat for Option<Near<T, O>> {
     }
   }
 }
+impl<T: Flat, O: Offset> AsSelf for Option<Near<T, O>> {}
 
 /// Re-aims the `O` of the pointer at `at` in the buffer at `base` by `d` bytes.
 ///

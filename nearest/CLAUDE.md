@@ -53,13 +53,11 @@ bytes of a region the same on every machine.
 - `trait Handle<'e, T: Flat, S: Storage + 'e = Buf<Global>>`: `set`, `replace`, `update`,
   implemented by every handle (each also has them as its own methods): the bound of `Flat::Edit`,
   for code generic over the stored type.
-- Handles, each with the storage `S` of its region last (`Buf<Global>` by default, with `alloc`):
-  `ListEdit<'e, T, O = i32, S>` (`push`, `insert`, `remove`, `swap`, `truncate`,
-  `retain`, `at`, `try_at`, `set`, `replace`, `update`, `iter_pin_mut`),
-  `OptionEdit<'e, T, O = i32, S>` (`as_mut`, `insert`, `take`, `set`, `replace`, `update`),
-  `StrEdit<'e, O = i32, S>` (`set`, `replace`, `update`), `PlainEdit<'e, T, S>` (`set`, `replace`,
-  `update`; the handle of plain data), and `Plain<'a, 'e, T, S>` (the same by value: `edit` gives
-  the `&mut PlainEdit`).
+- `Place<'e, T, S>`: the handle of a `T` that is plain data, a list, a string or an optional
+  pointer, in a region of storage `S` (`Buf<Global>` by default, with `alloc`): `set`, `replace`,
+  `update`, `pin`; for a `Near<[T], O>` also `push`, `insert`, `remove`, `swap`, `truncate`,
+  `retain`, `at`, `try_at`; for an `Option<Near<T, O>>` also `as_mut`, `insert`, `take`.
+- `Plain<'a, 'e, T, S>`: the `Place` of plain data by value; `edit` gives the `&mut Place`.
 - `Old<'e, T, S>`: no methods; a value that left its place, which can only be written somewhere.
 - `enum Error`: `Invalid(puns::Error)`, `Alloc`; the error of every loader.
 
@@ -73,14 +71,16 @@ back), `Send`/`Sync` as `A`.
 the pointee. Handles: `Deref`, and `DerefMut` for plain data. `Error`: `Debug`, `Display`,
 `core::error::Error`, `Clone`, `Copy`, `PartialEq`, `Eq`.
 
-Hidden: `nearest::__private::{Raw, Bump, Sink, fits, Variant, Pointer}`, the plumbing of the
-macro; `Near::AIMS`, which the derive of `puns` writes, and which names the aim of a `Near` for
-`puns::aim_mut`; the hidden items of `Flat` (`PLAIN`, `REACH`, `edit`, `store`, `shift`;
-`PLAIN` is not given: it is `Pun::LAYOUT.is_plain()` and no eager aim,
-`!Pun::LAYOUT.holds_eager_aims()`) and `Emit` (`emit`, `plain`). The trait `aim::Pointee<O>`,
-which maps the `T` of a `Near<T, O>` to the pointee of its aim, is public in a private module: a
-bound of `Near` and its `Deref` that a user cannot name or implement.
-Nothing else is public; do not add public items.
+Hidden: `nearest::__private::{Bump, Sink, fits, Variant, Pointer}`, `Place::{new, field, value,
+value_mut}` and `Handle::place`, the plumbing of the macro (those that take a place without `self`
+do so because a method would hide one of the value, such as the `get` of a slice); `Near::AIMS`,
+which the derive of `puns` writes, and which names the aim of a `Near` for `puns::aim_mut`; the
+hidden items of `Flat` (`PLAIN`, `REACH`, `edit`, `store`, `shift`; `PLAIN` is not given: it is
+`Pun::LAYOUT.is_plain()` and no eager aim, `!Pun::LAYOUT.holds_eager_aims()`) and `Emit` (`emit`,
+`plain`). The trait `aim::Pointee<O>`, which maps the `T` of a `Near<T, O>` to the pointee of its
+aim, is public in a private module: a bound of `Near` and its `Deref` that a user cannot name or
+implement. So is `flat::AsSelf`, the bound of the `Deref` of a `Place` to its `T`: plain data and
+optional pointers. Nothing else is public; do not add public items.
 
 Features:
 
@@ -96,13 +96,13 @@ Features:
 
 | Type | `Edit` |
 |---|---|
-| `u8`..`u64`, `i8`..`i64`, `f32`, `f64`, `bool`, `char`, `NonZero<_>` of those integers | `PlainEdit<'e, Self>` |
-| the numbers of `puns::num`: `u16le`..`u128be`, `i16le`..`i128be`, `f32le`..`f64be` (byte arrays, every value valid), `u8c<V>`, `u8in<MIN, MAX>`, `u16lec<V>`..`u128bec<V>` (checked as `puns::try_pun` checks them) | `PlainEdit<'e, Self>` |
-| `[T; N]`, `T: Flat + Copy`, `N > 0` | `PlainEdit<'e, Self>` |
+| `u8`..`u64`, `i8`..`i64`, `f32`, `f64`, `bool`, `char`, `NonZero<_>` of those integers | `Place<'e, Self, S>` |
+| the numbers of `puns::num`: `u16le`..`u128be`, `i16le`..`i128be`, `f32le`..`f64be` (byte arrays, every value valid), `u8c<V>`, `u8in<MIN, MAX>`, `u16lec<V>`..`u128bec<V>` (checked as `puns::try_pun` checks them) | `Place<'e, Self, S>` |
+| `[T; N]`, `T: Flat + Copy`, `N > 0` | `Place<'e, Self, S>` |
 | `Near<T, O>`, `T: Flat` | `Edit<'e, T, S>`: the handle is the pointee's |
-| `Near<[T], O>`, `T: Flat` | `ListEdit<'e, T, O, S>` |
-| `Near<str, O>` | `StrEdit<'e, O>` |
-| `Option<Near<T, O>>`, `T: Flat` | `OptionEdit<'e, T, O>` (an `O`, `None` is 0) |
+| `Near<[T], O>`, `T: Flat` | `Place<'e, Self, S>` |
+| `Near<str, O>` | `Place<'e, Self, S>` |
+| `Option<Near<T, O>>`, `T: Flat` | `Place<'e, Self, S>` (it is an `O`, `None` is 0) |
 | `#[flat]` types | generated |
 
 `Flat: 'static`: a stored type has no lifetime. Alignment at most `ALIGN` (8, see Layout), non-zero
@@ -360,7 +360,7 @@ Only what cannot be known before:
   region, so the region does not move while it is used: a move between two edits, with the bytes of
   an array storage too, finds `me` written again by the next. Never keep a `&mut Bump`/`&Bump`
   across a call that touches the bytes; allocate before taking references into them.
-- **I9 — an edit stays on one thread.** `Raw` holds a `PhantomData<(&'e mut (), T, *mut (), S)>` and
+- **I9 — an edit stays on one thread.** `Place` holds a `PhantomData<(&'e mut (), T, *mut (), S)>` and
   `Old` a `*mut Bump<S>`: neither is `Send` or `Sync`. An `Old` reads its region without borrowing a
   handle (when copied into another region), so a handle on another thread could grow the buffer
   under it. References from a handle (`&T`, `&mut` plain data) and the `Region` are `Send`/`Sync` as
@@ -393,7 +393,7 @@ Miri: assertions carry it. The assumptions, and what holds each:
 
 | Assumption (where) | Held by |
 |---|---|
-| A region is aligned to 8, on every target, and so is every position that a type needs: `ALIGN = 8` (`flat.rs`; `Region::deref`, `Raw::get`/`place`, `relocate`, `plain_edit`, `set`'s `Restore`, `insert`, `swap`, `retain`, `Old::emit`, `ListEdit::deref_mut`, `Near::deref`/`list`/`as_pin_mut`/`iter_pin_mut`, `view_unchecked`) | the contract of `Storage`: `Buf` allocates with `Layout` of alignment `ALIGN` (`storage::layout`), an array or a slice is of `MaybeUninit<Word>`, and `Word` is aligned to `ALIGN` (a `const` assertion in `storage.rs`); `fits` refuses a type more aligned (`aligned`, unit test on each Miri target; trybuild for 16); `a_region_is_aligned_to_8` with a type aligned to 8, in every storage of the tests, Miri on `i686` |
+| A region is aligned to 8, on every target, and so is every position that a type needs: `ALIGN = 8` (`flat.rs`; `Region::deref`, `Place::value`/`reach`, `relocate`, `set`'s `Restore`, `insert`, `swap`, `retain`, `Old::emit`, the `deref_mut` of a list, `Near::deref`/`list`/`as_pin_mut`/`iter_pin_mut`, `view_unchecked`) | the contract of `Storage`: `Buf` allocates with `Layout` of alignment `ALIGN` (`storage::layout`), an array or a slice is of `MaybeUninit<Word>`, and `Word` is aligned to `ALIGN` (a `const` assertion in `storage.rs`); `fits` refuses a type more aligned (`aligned`, unit test on each Miri target; trybuild for 16); `a_region_is_aligned_to_8` with a type aligned to 8, in every storage of the tests, Miri on `i686` |
 | An offset is 2, 4 or 8 bytes, so its block needs at most `ALIGN` (`List::new`, `list`) | `near::offset` (`const`) |
 | The integer of an offset fits `isize` (`aim`, `read_len`, and the address that `Near::pointee` computes) | Valid offsets: the loaders refuse an `O` that leads out of the bytes or counts past them, so past `LIMIT`, for every `Offset`; `integers_wider_than_isize_are_invalid` (Miri on `i686`), `offsets_that_from_isize_does_not_make_are_invalid` (every target); 16 bits: the same code, not run |
 | A region is at most `isize::MAX` bytes, so a distance fits `isize` (`distance`, `wrapping_offset`) | `limit` caps at `isize::MAX & !7`, from `isize::MAX` of the target |
@@ -407,22 +407,22 @@ Miri: assertions carry it. The assumptions, and what holds each:
 
 ```rust
 #[repr(transparent)]
-pub struct Raw<'e, T>(PhantomData<(&'e mut (), T, *mut ())>, [()]);   // __private
-// &'a mut Raw<'e, T, S> == (*mut Bump<S>, position)
+pub struct Place<'e, T, S>(PhantomData<(&'e mut (), T, *mut (), S)>, [()]);
+// &'a mut Place<'e, T, S> == (*mut Bump<S>, position)
 ```
 
-A handle is `&'a mut` to an unsized `#[repr(transparent)]` wrapper of `Raw`: its address is the
-region's `Bump` (which cannot move while the region is borrowed), its slice length the position
-of the place. It holds no address into the buffer, so it survives reallocation; real references
-(`&T` from `Deref`, `&mut` plain data) borrow the handle and so end before the next allocation
-(I3). `ListEdit`, `OptionEdit`, `StrEdit`, `PlainEdit` and generated handles wrap `Raw`.
+A handle is `&'a mut` to a `Place`, which is unsized, or to the `#[repr(transparent)]` wrapper of
+one that `#[flat]` generates, whose methods are the fields of the type: its address is the region's
+`Bump` (which cannot move while the region is borrowed), its slice length the position of the place.
+It holds no address into the buffer, so it survives reallocation; real references (`&T` from
+`Deref`, `&mut` plain data) borrow the handle and so end before the next allocation (I3).
 `Flat::edit(buf, at)` (hidden) builds a place's handle; for `Near<T>` it reads the offset and
-returns the pointee's. Every handle implements `Handle<'e, Value>` (`set`, `replace`, `update`,
-the same functions as its own methods: `set` through the trait compiles to the machine code of
-`set` on the handle), the bound of `Flat::Edit`.
+returns the pointee's. Every handle implements `Handle<'e, Value>`, the bound of `Flat::Edit`: its
+one required method, `place` (hidden), gives the `Place`, whose `set`, `replace` and `update` the
+trait calls.
 
-Getters (field methods, `ListEdit::{at, try_at, push, insert}`, `OptionEdit::{as_mut, insert}`, the
-variants of `XMut`, `Region::edit`) give `T::Ref<'a, 'e, S>`, through the hidden `Flat::reference`:
+Getters (field methods, `at`, `try_at`, `push` and `insert` of a list, `as_mut` and `insert` of an
+optional pointer, the variants of `XMut`, `Region::edit`) give `T::Ref<'a, 'e, S>`, through the hidden `Flat::reference`:
 `&'a mut Edit<'e, T, S>`, but for plain data a `Plain<'a, 'e, T, S>`, the handle by value, whose
 `Deref`/`DerefMut` are the value, so that one star reaches it as with a `&mut` (`*e.count() += 1`,
 `*list.at(0) = 5`; a field `bump` is `inc byte [..]`, as with `&mut u8`). Bound by a pattern, it is
@@ -443,22 +443,21 @@ fn count<'a, 'e>(e: &'a mut Edit<'e, Block>) -> Plain<'a, 'e, u32> { e.count() }
 fn pop<'e>(list: &mut Edit<'e, Near<[Inst]>>) -> Old<'e, Inst> { list.remove(0) }
 ```
 
-Every handle derefs to its value (`[T]`, `str`, `Option<Near<T>>` for the three below), and
-mutably for data without pointers (`T: Copy`):
+Every handle has `set`, `replace`, `update` and `pin`, and derefs to its value (`[T]` and `str` for
+a list and a string), mutably for data without pointers (`T: Copy`). Beside them:
 
-- plain `T` (numbers, `bool`, `char`, `NonZero`, `puns::num`, arrays of them): `PlainEdit<'e, T>`,
-  given as `Plain`; `set`, `replace`, `update`;
-- `#[flat]` struct: generated; a method per field, `set`, `replace`, `update`, `pin`;
-- `#[flat]` enum: generated; `as_mut`, `set`, `replace`, `update`, `pin`;
-- `Near<[T]>`: `ListEdit<'e, T>`; list operations, `set`, `replace`, `update`, `iter_pin_mut`;
-- `Option<Near<T>>`: `OptionEdit<'e, T>`; `as_mut() -> Option<T::Ref<'_, 'e>>`,
-  `insert(x) -> T::Ref<'_, 'e, S>`, `take() -> Option<Old<'e, T, S>>`, `set`, `replace`, `update`;
-- `Near<str>`: `StrEdit<'e, O, S>`; `set`, `replace`, `update`.
+- plain `T` (numbers, `bool`, `char`, `NonZero`, `puns::num`, arrays of them): `Place<'e, T>`,
+  given as `Plain`;
+- `#[flat]` struct: generated; a method per field;
+- `#[flat]` enum: generated; `as_mut`;
+- `Near<[T]>`: `Place<'e, Near<[T]>>`; the operations of a list (see Lists);
+- `Option<Near<T>>`: `Place<'e, Option<Near<T>>>`; `as_mut() -> Option<T::Ref<'_, 'e, S>>`,
+  `insert(x) -> T::Ref<'_, 'e, S>`, `take() -> Option<Old<'e, T, S>>`;
+- `Near<str>`: `Place<'e, Near<str>>`.
 
-The three take the width, `i32` by default, then the storage (`ListEdit<'e, T, O, S>`). Every
-handle, `Old` and generated type with a handle (`XMut`) takes the storage `S` of its region, so
-its code is made for that storage, as `Vec<T, A>` is for its allocator; `Edit`, `Old`, `Plain`
-and the handles of `nearest` default it to `Buf<Global>` with `alloc`.
+Every handle, `Old` and generated type with a handle (`XMut`) takes the storage `S` of its region,
+so its code is made for that storage, as `Vec<T, A>` is for its allocator; `Edit`, `Old`, `Place`
+and `Plain` default it to `Buf<Global>` with `alloc`.
 
 ## Generated code
 
@@ -518,9 +517,9 @@ its visibility, `XPin<'a>`, for a struct with fields `XInit<..>`, and for an enu
   unknown, repeated or misplaced arguments are errors.
 - `XMut<'a, 'e, S>` has the variants of `X`, all tuple-like: a unit stays a unit; one field holds
   `Field::Ref<'a, 'e, S>` (a `Plain` for plain data); several fields hold one `&'a mut` payload
-  handle with a method per field, returning its `Ref` (two handles cannot be live at once, I3). The payload handle is a `Raw` of the mirror,
-  named through `__private::Variant<I>`, with no `set` or `replace`: the variant cannot change
-  under it. An enum with only unit variants gets no `as_mut`.
+  handle with a method per field, returning its `Ref` (two handles cannot be live at once, I3). The
+  payload handle is a `Place` of the mirror, named through `__private::Variant<I>`, with no `set` or
+  `replace`: the variant cannot change under it. An enum with only unit variants gets no `as_mut`.
 - Generic type parameters must be `Flat` (an `O: Offset` is). A field written `Near<X>` or
   `Near<X, O>` is a pointer; with a type parameter as `X` the constructor writes
   `<FieldType>::new(x)`. Rejected: lifetime parameters, unions,
@@ -535,15 +534,15 @@ pub fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T, S> // `mem::replace
 pub fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T>) -> E)
 ```
 
-`OptionEdit` also has `take`, which returns the pointee instead of the pointer (`replace` returns
-the old `Option<Near<T>>`). `replace` and `update` share `Raw::swap_in`.
+An optional pointer also has `take`, which returns the pointee instead of the pointer (`replace`
+returns the old `Option<Near<T>>`). `replace` and `update` share `Place::swap_in`.
 
 - `set` keeps the old bytes of the place on the stack while the new value is written and puts
   them back if that unwinds (I7). It allocates nothing for the old value.
 - `replace` moves the old value to `size_of::<T>()` fresh bytes (`detach`: pointers re-aimed,
   pointees stay), writes the new value (a guard moves the old one back on unwind), and returns
   an `Old` designating the moved value.
-- `Old<'e, T, S>` comes from `replace`, `update`, `ListEdit::remove`, `OptionEdit::take`. It is
+- `Old<'e, T, S>` comes from `replace`, `update`, `remove` of a list, `take` of an option. It is
   `Emit<T>`: written into its own region (same `me`) it moves (`size_of::<T>()` bytes, pointers
   re-aimed, whatever it points to); into another region, or `Region::new`, it is deep-copied;
   dropped, it is garbage until compaction. Not `Copy`/`Clone`: used at most once (I4). It holds
@@ -592,7 +591,7 @@ the place gives. The macro recognizes the field by the name `Near`; the hidden t
 `Pointer` (`<FieldType as Pointer>::Arg`) then decides from the type, so `X` may be an alias; a
 type parameter as `X` is used as written, so the argument infers it. A field whose whole type is
 an alias of a pointer takes a builder of the pointer, `Near::new(x)`. Likewise the handle of a
-`Near<X>` place is the `X`'s handle, so `set` on it and `OptionEdit::insert` take a builder of
+`Near<X>` place is the `X`'s handle, so `set` on it and `insert` of an option take a builder of
 `X`. An `Option<Near<X>>` parameter takes `None` or `Near::new(x)`.
 
 A list built from an iterator reserves its size hint's lower bound; if the iterator yields
@@ -603,12 +602,12 @@ another count, the list keeps its real capacity (or grows) and the region holds 
 One handle is usable at a time (I3). Where an edit only reads, writes plain data or assigns
 values without pointers, several places are borrowed together through `Pin`:
 
-- `pin(&mut self) -> Pin<&mut X>` (`Raw::pin`, on every generated handle) borrows the handle, so
+- `pin(&mut self) -> Pin<&mut X>` (`Place::pin`, on every handle) borrows the handle, so
   nothing grows the buffer while a pin, which holds an address, lives. Nothing is pushed, built
   or moved through a pin.
 - `X::project(self: Pin<&mut X>) -> XPin<'_>`: a struct with the fields of `X`, or an enum with
   its variants, each field `Pin<&'a mut Field>`. `Near::as_pin_mut` pins a pointee,
-  `Near::<[T]>::iter_pin_mut` (also on `ListEdit`) the elements; `core` has
+  `Near::<[T]>::iter_pin_mut` the elements; `core` has
   `Option::as_pin_mut`.
 - `Near` holds a `PhantomPinned`. A stored type is `Unpin` exactly when its fields are: the macro
   emits `impl Unpin for X where __NearestFields<'a, ..>: Unpin` (all field types), so a hand-written
@@ -715,14 +714,13 @@ pub const unsafe fn view_unchecked<T: Flat>(bytes: &[u8]) -> &T
 - `as_bytes` borrows the bytes in use: the value, what it reaches, and what edits left behind.
   It never allocates. It is `None` once `init` is cleared: an assignment through a `&mut T`
   writes the padding of `T` as uninitialized bytes, so handing out a `&mut` that reaches a type
-  that is not `PLAIN` clears it (`Raw::handed`): `DerefMut` of `PlainEdit`, `Plain`, a generated
-  handle and `ListEdit`, and the pinned view (`Raw::pin`, which `iter_pin_mut` of a `ListEdit`
-  calls). The region's own writers write initialized bytes only and keep the bytes of padding. Edits
-  may leave pointees out of the order of a copy (a value set after the pointees of later fields, a
-  list that moved after its later siblings), and so may a list built from an iterator that yields
-  more than its size hint (it moves after the pointees of its first elements as it grows), so the
-  bytes of a region may not load as a region: before saving, `view` tells, and `Region::new(&*r)` is
-  the copy that does, in the order of a copy, with only what is reachable.
+  that is not `PLAIN` clears it (`Place::handed`): the `DerefMut` of every handle, and the pinned
+  view (`Place::pin`). The region's own writers write initialized bytes only and keep the bytes of
+  padding. Edits may leave pointees out of the order of a copy (a value set after the pointees of
+  later fields, a list that moved after its later siblings), and so may a list built from an
+  iterator that yields more than its size hint (it moves after the pointees of its first elements as
+  it grows), so the bytes of a region may not load as a region: before saving, `view` tells, and
+  `Region::new(&*r)` is the copy that does, in the order of a copy, with only what is reachable.
 - `view` is `puns::from_head` (`const`, no memory): the slice aligned for `T`, every value and
   pointee valid, the pointees in the order of a copy, bytes that no pointer reaches allowed. A
   `&T` needs nothing else, since `Near` resolves relative to itself. It is a function, not a
@@ -790,12 +788,12 @@ Files of `src/`:
   slices of it.
 - `flat.rs`: `ALIGN` (see Layout), `limit`, `aligned`, `fits`, `fits_behind`, `Bump` (`new`,
   `copy_of`, `bind`, `ptr`, `base`, `alloc`, `extend`, `grow`, `have`, `Clone`), `Sink` (`link`,
-  `write_len`), `aim`, `Flat` and `Emit` with their impls (`data!` for numbers; `mod num`: the
-  numbers of `puns::num`; `moved` for pointers), the deep copy (`write_copy`, `write_slice`),
+  `write_len`), `aim`, `Flat` and `Emit` with their impls (`plain!` for the numbers, those of
+  `puns::num` too; `moved` for pointers), the deep copy (`write_copy`, `write_slice`),
   moves (`relocate`, `detach`, `move_elems`, `stash`, `unstash`, `shift`), the list block
   `List<O>`.
-- `edit.rs`: `Raw` (the core of every handle: `set`, `replace`, `update`, `swap_in`, `pin`),
-  `Old`, `ListEdit`, `OptionEdit`, `StrEdit`.
+- `edit.rs`: `Place` (the core of every handle: `set`, `replace`, `update`, `swap_in`, `pin`, and
+  the methods of lists and optional pointers), `Handle`, `Plain`, `Old`.
 - `aim.rs`: `Pointee<O>`, the pointee of the aim of a `Near<T, O>`, `ListLen<O>`, and the
   contract of a read of a pointee.
 - `bytes.rs`: `Error`, `view` (`puns::from_head`), `view_unchecked`.
