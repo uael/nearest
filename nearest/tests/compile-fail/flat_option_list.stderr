@@ -10,8 +10,8 @@ error[E0277]: a region cannot store `[u32]`
 help: the trait `Flat` is implemented for `[T; N]`
  --> src/flat.rs
   |
-  | unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | unsafe impl<T: Flat, const N: usize> Flat for [T; N] {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: required for `Option<Near<[u32]>>` to implement `Flat`
   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -30,8 +30,8 @@ error[E0277]: a region cannot store `[u32]`
 help: the trait `Flat` is implemented for `[T; N]`
  --> src/flat.rs
   |
-  | unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | unsafe impl<T: Flat, const N: usize> Flat for [T; N] {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: required for `Option<Near<[u32]>>` to implement `Flat`
 note: required for `SInit<impl ::nearest::Emit<<Option<Near<[u32]>> as ::nearest::Flat>::Value>>` to implement `Emit<S>`
  --> tests/compile-fail/flat_option_list.rs:4:1
@@ -54,8 +54,8 @@ error[E0277]: a region cannot store `[u32]`
 help: the trait `Flat` is implemented for `[T; N]`
  --> src/flat.rs
   |
-  | unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | unsafe impl<T: Flat, const N: usize> Flat for [T; N] {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: required for `Option<Near<[u32]>>` to implement `Flat`
 note: required by a bound in `nearest::Emit::emit`
  --> src/flat.rs
@@ -80,8 +80,8 @@ error[E0277]: a region cannot store `[u32]`
 help: the trait `Flat` is implemented for `[T; N]`
  --> src/flat.rs
   |
-  | unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | unsafe impl<T: Flat, const N: usize> Flat for [T; N] {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: required for `Option<Near<[u32]>>` to implement `Flat`
   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -99,8 +99,8 @@ error[E0277]: a region cannot store `[u32]`
 help: the trait `Flat` is implemented for `[T; N]`
  --> src/flat.rs
   |
-  | unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | unsafe impl<T: Flat, const N: usize> Flat for [T; N] {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: required for `Option<Near<[u32]>>` to implement `Flat`
 note: required by a bound in `Place::<'e, T, S>::field`
  --> src/edit.rs

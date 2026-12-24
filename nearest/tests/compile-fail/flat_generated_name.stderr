@@ -10,6 +10,7 @@ error[E0277]: `impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>
    = note: for a field `Near<X>`, a constructor takes what is written as an `X`
    = note: an optional pointer is written as `None` or `option(Some(..))`
    = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
+   = note: an array whose elements have builders is written as a tuple of these
 note: required for `HandleInit<impl ::nearest::Emit<<u32 as ::nearest::Flat>::Value>, impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>() /     size_of::<usize>()] as ::nearest::Flat>::Value>>` to implement `Emit<Handle>`
   --> tests/compile-fail/flat_generated_name.rs:15:1
    |
@@ -27,6 +28,7 @@ error[E0277]: `impl Emit<[u8; 805]>` cannot be written as `[u8; 1]`
   = note: for a field `Near<X>`, a constructor takes what is written as an `X`
   = note: an optional pointer is written as `None` or `option(Some(..))`
   = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
+  = note: an array whose elements have builders is written as a tuple of these
   = help: the following other types implement trait `Emit<T>`:
             `&T` implements `Emit<T>`
             `&[T]` implements `Emit<Near<[T], O>>`
@@ -43,10 +45,10 @@ error[E0308]: mismatched types
   | ^^^^^^^
   | |
   | expected an array with a size of 805, found one with a size of 1
-  | expected `Plain<'_, 'e, [u8; 805], __NearestStorage>` because of return type
+  | expected `&mut Place<'e, [u8; 805], __NearestStorage>` because of return type
   |
-  = note: expected struct `Plain<'_, 'e, [u8; 805], __NearestStorage>`
-             found struct `Plain<'_, '_, [u8; 1], __NearestStorage>`
+  = note: expected mutable reference `&mut Place<'e, [u8; 805], __NearestStorage>`
+             found mutable reference `&mut Place<'_, [u8; 1], __NearestStorage>`
   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0308]: mismatched types
@@ -56,8 +58,8 @@ error[E0308]: mismatched types
    | ^^^^^^^
    | |
    | expected an array with a size of 2, found one with a size of 1
-   | expected `Plain<'_, 'e, [u8; 2], __NearestStorage>` because of return type
+   | expected `&mut Place<'e, [u8; 2], __NearestStorage>` because of return type
    |
-   = note: expected struct `Plain<'_, 'e, [u8; 2], __NearestStorage>`
-              found struct `Plain<'_, '_, [u8; 1], __NearestStorage>`
+   = note: expected mutable reference `&mut Place<'e, [u8; 2], __NearestStorage>`
+              found mutable reference `&mut Place<'_, [u8; 1], __NearestStorage>`
    = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
