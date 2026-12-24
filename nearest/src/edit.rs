@@ -365,8 +365,8 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
 /// ```
 /// use nearest::{Edit, Emit, Flat, Handle, Near, Region, flat};
 ///
-/// /// Writes `value` over the place, whatever it holds (`Value` is `T`, but what a pointer's
-/// /// pointee is for a pointer, whose handle is the pointee's).
+/// /// Writes `value` over the place, whatever it holds. `T::Value` is what the handle writes: for a
+/// /// pointer that of its pointee, and for every other type the type itself.
 /// fn reset<T: Flat>(place: &mut Edit<'_, T>, value: impl Emit<T::Value>) {
 ///   place.set(value);
 /// }
@@ -571,8 +571,9 @@ unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
 
 /// The operations of a list.
 ///
-/// A new element moves a full list to a new block with twice the room. The other operations move
-/// elements within the block.
+/// A new element moves a full list to a new block with twice the room, for at least 4 elements. The
+/// old block stays in the region until you compact it. The other operations move elements within
+/// the block.
 impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
   /// The buffer, and the list as it is now.
   fn list(&self) -> (*mut Bump<S>, List<O>) {

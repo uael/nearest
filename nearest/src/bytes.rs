@@ -33,10 +33,12 @@ use crate::{
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
-  /// The bytes are not those of a valid value.
+  /// The bytes could not be read as a valid value.
   ///
-  /// It holds what the check of `puns` found. [`puns::Error::Size`] also stands for bytes longer
-  /// than what the pointers of the root reach (see [`Offset`](crate::Offset#width)).
+  /// It holds what the check of `puns` found. [`puns::Error::Alignment`] is about the address of
+  /// the bytes, and [`puns::Error::Limit`] says that the check stopped, not that they are wrong.
+  /// [`puns::Error::Size`] also stands for bytes longer than what the pointers of the root reach
+  /// (see [`Offset`](crate::Offset#width)).
   Invalid(puns::Error),
   /// The storage did not give the bytes of the region.
   Alloc,
@@ -58,16 +60,17 @@ impl core::error::Error for Error {}
 /// Nothing is copied, so this is the way to read a memory-mapped file. The address must be aligned
 /// for `T`: a multiple of 8 always is.
 ///
-/// The check is the one of [`puns::from_head`]. Every value must be valid, and every pointee must
-/// be within the bytes, aligned, and after everything that the check has read before it. This is
-/// the order in which a copy writes them, so each pointee has one pointer, and overlaps no other
-/// value. Bytes that no pointer reaches are allowed.
+/// The check is the one of [`puns::from_head`]. Every value must be valid, and every pointee within
+/// the bytes, aligned, and in the order in which a copy writes them: depth first, the fields in the
+/// order of their declaration and the elements of a list one after the other. Each pointee starts
+/// after all that comes before it in this order, so it has one pointer, and overlaps no other
+/// value. Bytes that no pointer reaches are allowed. No bytes make the check panic.
 ///
 /// # Reading an old version
 ///
 /// The bytes hold no version number: they are checked as the `T` that is asked for. So a program
-/// reads the bytes that its last version saved, as long as they are a value of the new type, such
-/// as one with more variants at the end of an enum:
+/// reads the bytes that its last version saved, as long as they are a value of the new type. An
+/// enum can have more variants at its end, if its size and its alignment stay the same:
 ///
 /// ```
 /// use nearest::{Error, Near, Region, flat, puns::Error::Validity, view};
@@ -97,11 +100,13 @@ impl core::error::Error for Error {}
 /// - [`puns::Error::Size`] if `bytes` is shorter than a `T`, or longer than what its pointers
 ///   reach.
 /// - [`puns::Error::Validity`], with a position, if a value or a pointer is not valid.
-/// - [`puns::Error::Limit`] if too many pointees wait for their check, which valid bytes can do
-///   too. The check allocates nothing: it keeps 64 of them, and then nests the others, up to
-///   [`puns::AIM_PARTS`] parts of their layouts. For `enum Expr { Lit(i64), Add(Near<Expr>,
-///   Near<Expr>) }`, it stops at a sum whose left operand is a sum, 70 deep, each with a right
-///   operand that is a sum 3 deep. A type of more parts reaches it sooner.
+/// - [`puns::Error::Limit`] if the check runs out of room for the pointees that still wait, which
+///   valid bytes can cause too. It allocates nothing, and does not recurse with the depth of the
+///   data: it keeps 64 pointees, and nests the others up to [`puns::AIM_PARTS`] parts of their
+///   layouts. So this depends on the type and on the shape of the data. For `enum Expr { Lit(i64),
+///   Add(Near<Expr>, Near<Expr>) }`, it stops at a sum whose left operand is a sum, 70 deep, each
+///   with a right operand that is a sum 3 deep, and reads one 1,000 deep whose right operands are
+///   sums of two numbers.
 ///
 /// # Examples
 ///
@@ -158,9 +163,9 @@ pub const fn view_in<T: Flat, S: Storage>(bytes: &[u8]) -> Result<&T, Error> {
 /// [`view::<T>(bytes)`](view) must return `Ok`, in this build. Reading the value relies on all that
 /// it checks.
 ///
-/// Bytes that it accepted are such bytes, in every build in which `T` has the same layout, at every
-/// address that is a multiple of 8. Those that [`Region::as_bytes`](crate::Region::as_bytes)
-/// returns may not be, as it says.
+/// Bytes that it accepted are such bytes at every address that is a multiple of 8, in every build
+/// in which `T` and all that it points to have the same layout, byte order, rules and limits. Those
+/// that [`Region::as_bytes`](crate::Region::as_bytes) returns may not be, as it says.
 ///
 /// # Examples
 ///

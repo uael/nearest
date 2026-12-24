@@ -16,7 +16,9 @@ use crate::flat::ALIGN;
 ///
 /// The bytes of a storage may hold anything, because a region zeroes them as it uses them. Each
 /// length of an array is a type of its own, for which the code of the region is compiled again. A
-/// slice is one type for every length.
+/// slice is one type for every length. The code of a storage, or of its allocator, can hold a
+/// handle or an [`Old`](crate::Old) of the region that it belongs to. If it uses one while the
+/// region waits for that code, to grow or to be read, the region panics.
 ///
 /// The default feature `alloc` makes `Buf<Global>` the storage of a `Region<T>`, and gives it `new`
 /// and `from_bytes`. Without the feature a region names its storage, and nothing needs an allocator

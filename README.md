@@ -59,7 +59,8 @@ one across an edit. [`Edit`][Edit] shows what each kind of handle does.
 cargo add nearest
 ```
 
-`nearest` is a `no_std` crate and needs Rust 1.100 or later.
+`nearest` is a `no_std` crate that depends on [`puns`][puns] alone, beside its own macro. It needs
+Rust 1.100 or later, the first with a stable `Allocator`.
 
 ### Rewriting a tree
 
@@ -136,7 +137,8 @@ assert_eq!((region.weight, region.kids[0].weight), (10, 5));
 
 A region is saved as its bytes. [`view`][view] reads them where they are, such as in a memory-mapped
 file, and [`Region::from_bytes`][from_bytes] copies them into a region that you can edit. Both check
-every value and every pointer first, so corrupted bytes give an error:
+every value and every pointer first, and give an error for bytes that are not valid. They hold no
+checksum, so a number that turned into another one goes unnoticed:
 
 ```rust
 use nearest::{Near, Region, flat, puns::num::{i32le, u16le, u32le}};
@@ -168,8 +170,8 @@ assert_eq!(&*Region::<Font>::from_bytes(&file).unwrap().name, "Mono Bold");
 
 [`Region::as_bytes`][as_bytes] says when a region has bytes to save, and why an edited one is
 copied first. The check is the one of [`puns`][puns]. It looks at values, not at a version number,
-so a new version of a type reads the old files whose values it still has. Adding a variant at the
-end of an enum keeps them all ([`view`][view]).
+so a new version of a type reads the old files whose values it still has. An enum with one more
+variant at its end keeps them all, as long as its size stays the same ([`view`][view]).
 
 ### Going further
 
@@ -177,8 +179,8 @@ end of an enum keeps them all ([`view`][view]).
 - [`Near<T>`][Near] is a pointer, `Near<[T]>` a list and `Near<str>` a string. An
   `Option<Near<T>>` is the size of a `Near<T>`.
 - [`Offset`][Offset] is the integer that a `Near` holds. The default `i32` reaches 2 GiB, `i16`
-  makes pointers of 2 bytes and `i64` pointers of 8. The offsets of a fixed byte order make files
-  that every machine reads.
+  makes pointers of 2 bytes and `i64` pointers of 8. With the offsets and the numbers of a fixed
+  byte order, the bytes are the same on every machine.
 - [`Edit<T>`][Edit] is the handle of a place that holds a `T`, and [`Old<T>`][Old] a value that left
   its place.
 - [`Storage`][Storage] is the memory of a region: a block of any allocator, an array on the stack,
@@ -204,7 +206,7 @@ Some limits come with one buffer:
 - An edit frees nothing until you compact the region.
 - A stored type owns no other memory and has no destructor, so a `String`, a `Vec` or a reference
   can't be stored ([`Flat`][Flat trait]).
-- A region holds at most what its pointers reach, 2 GiB by default.
+- A region holds at most what its pointers reach, almost 2 GiB by default.
 
 ## Safety and testing
 

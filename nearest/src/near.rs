@@ -65,14 +65,15 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 ///
 /// | `O` | A `Near<T, O>` takes | A region holds at most |
 /// |---|---|---|
-/// | `i16` | 2 bytes | 32 KiB |
-/// | `i32`, the default | 4 bytes | 2 GiB |
-/// | `i64` | 8 bytes | `isize::MAX` bytes |
+/// | `i16` | 2 bytes | 32 KiB less 8 bytes |
+/// | `i32`, the default | 4 bytes | 2 GiB less 8 bytes |
+/// | `i64` | 8 bytes | as much as any allocation, `isize::MAX` bytes less 7 |
 ///
-/// A list and a string store their length as an `O` too. The pointers that the root of a region
-/// holds bound the region: an edit that needs more bytes than they reach panics, and longer bytes
-/// do not load. So pointers can only get wider on the way down, and a `Near<T, O>` to a `T` that
-/// holds a narrower pointer does not compile. A type can take the width as a parameter:
+/// A list and a string store their length as an `O` too. The narrowest pointer that the root of a
+/// region holds bounds the region, and so does `isize::MAX`, as for any allocation. An edit that
+/// needs more bytes panics, and longer bytes do not load. So pointers can only get wider on the way
+/// down: a `Near<T, O>` to a `T` that holds a pointer with a smaller [`LIMIT`](Offset::LIMIT) does
+/// not compile. A type can take the width as a parameter:
 ///
 /// ```
 /// use nearest::{Near, Offset, Region, flat};
@@ -214,11 +215,10 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 ///
 /// # Valid offsets
 ///
-/// A region holds only the `O`s that `from_isize` makes: an `O` is valid in a region when
-/// `from_isize(o.to_isize())` has the very bytes of `o`. The loaders refuse any other, for every
-/// `Offset`: one whose integer does not fit `isize` (an `i64` of 2^32 + 8 on a 32-bit target, an
-/// `i32` of 2^16 on a 16-bit one), which `to_isize` truncates, or one past
-/// [`LIMIT`](Offset::LIMIT).
+/// The distances and lengths of a region are the `O`s that `from_isize` makes of an integer within
+/// [`LIMIT`](Offset::LIMIT) of 0. The loaders refuse any other, for every `Offset`, and so one
+/// whose integer does not fit `isize`, which `to_isize` truncates: an `i64` of 2^32 + 8 on a 32-bit
+/// target, or an `i32` of 2^16 on a 16-bit one.
 ///
 /// # Safety
 ///

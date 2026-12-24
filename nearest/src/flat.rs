@@ -425,20 +425,22 @@ unsafe fn read_len<O: Offset, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize
 ///
 /// | Type | Its handle, [`Edit`](Flat::Edit) |
 /// |---|---|
-/// | `u8` to `u64`, `i8` to `i64`, `f32`, `f64`, `bool`, `char`, `NonZero` integers, the numbers of [`puns::num`] | [`Place<'e, Self, S>`] |
+/// | `u8` to `u64`, `i8` to `i64`, `NonZero` of these, `f32`, `f64`, `bool`, `char` | [`Place<'e, Self, S>`] |
+/// | the numbers of [`puns::num`], but not its `NonZero` | [`Place<'e, Self, S>`] |
 /// | `[T; N]` of a `T: Flat + Copy` | [`Place<'e, Self, S>`] |
 /// | `Near<[T], O>`, `Near<str, O>`, `Option<Near<T, O>>` | [`Place<'e, Self, S>`] |
 /// | `Near<T, O>` | that of the `T` |
 /// | a `#[flat]` type | generated |
 ///
-/// A stored type is `'static`: it borrows nothing.
+/// An `Option` holds a pointer to one value, and not a list or a string, which can be empty
+/// instead. A stored type is `'static`: it borrows nothing.
 ///
 /// # Compile-time errors
 ///
 /// Building, editing or loading a region does not compile for a type that
 ///
 /// - is aligned to more than 8 bytes, has no bytes, or has something to drop, as a `String` has;
-/// - holds a pointer to a type with a narrower pointer (see [`Offset`](Offset#width)).
+/// - holds a pointer to a type whose own pointers reach less (see [`Offset`](Offset#width)).
 ///
 /// # Safety
 ///

@@ -50,14 +50,15 @@ pub use near::{Near, Offset};
 /// | `XMut` | an enum with fields | the handles of the fields of its variant |
 /// | `X::project`, `XPin` | a type with fields | the fields of a pinned value |
 ///
-/// `XInit`, `XMut` and `XPin` are types next to `X`, with its visibility.
+/// `XInit`, `XMut` and `XPin` are types next to `X`. They, the constructors and the fields of
+/// `XInit` have the visibility of `X`, also for a field of `X` that is private.
 ///
 /// # Constructors
 ///
 /// A constructor takes for each field what the handle of the field writes (see [`Flat::Value`] and
 /// [`Emit`]): for a list or a string its contents, and for a field `Near<T>` a builder of the `T`,
-/// for which it makes the pointer. `XInit { name: "f", blocks: () }` takes the same as `X::new("f",
-/// ())`, in any order.
+/// for which it makes the pointer. A `Near<Near<u32>>` takes a `u32` too. `XInit { name: "f",
+/// blocks: () }` takes the same as `X::new("f", ())`, in any order.
 ///
 /// `#[flat(rename = "name")]` gives the constructor of a variant another name, which two variants
 /// need when theirs would be the same. `#[flat(into)]` makes the parameter of a field of plain data
@@ -79,7 +80,8 @@ pub use near::{Near, Offset};
 /// assert!(matches!(&*r, Value::Str(s) if &**s == "hi"));
 /// ```
 ///
-/// No constructor can be called `project`, so that of a variant `Project` is `project_`.
+/// The names `project`, `self`, `super` and `crate` get a trailing underscore, as in `project_` for
+/// a variant `Project`. Another keyword is a raw identifier, as in `r#type` for a variant `Type`.
 ///
 /// In a generic type, a field `T` or `Near<T>` of a type parameter `T` takes a builder of a `T`. If
 /// it is written with an alias, it takes one of a `T::Value`, which is the same with the bound `T:
@@ -93,7 +95,8 @@ pub use near::{Near, Offset};
 ///
 /// The handle of an enum with fields has `as_mut`, which returns an `XMut`. It has the variants of
 /// `X`. One with a single field holds the handle of the field. One with several holds a handle with
-/// a method for each, because only one handle is usable at a time.
+/// a method for each, because only one handle is usable at a time. This handle has no `set`, so the
+/// variant stays while it lives.
 ///
 /// # Pinned values
 ///
@@ -108,7 +111,8 @@ pub use near::{Near, Offset};
 /// values are valid: `#[pun(valid(..))]` on a field and `#[pun(assert(..))]` on a struct. The
 /// loaders check them. Building and editing a value do not, because safe code can write any value
 /// into a field at any time: a value that breaks a rule is saved by [`Region::as_bytes`], and
-/// refused when it is loaded.
+/// refused when it is loaded. The error has the position of the field or, for an `assert`, of the
+/// struct.
 ///
 /// ```
 /// use nearest::{Error, Region, flat, puns::Error::Validity};
@@ -194,11 +198,13 @@ pub use storage::{Buf, Storage, Word};
 /// | plain data, `Near<[T]>`, `Near<str>`, `Option<Near<T>>` | [`Place`] | listed on its page |
 ///
 /// Every handle also has `set`, `replace`, `update` and `pin`, which [`Place`] documents. It
-/// dereferences to the value, mutably if the value is plain data (`T: Copy`).
+/// dereferences to the value, mutably if the value is plain data (`T: Copy`). It is neither `Send`
+/// nor `Sync`: an edit stays on one thread.
 ///
-/// A handle is a `&mut Edit<T>`, but that of plain data is a [`Plain`], so that one star reaches the
-/// value: `*c.hits() += 1`. A `#[flat]` type that is `Copy` takes two, as in
-/// `**block.term() = Term::Ret(0)`, because its handle has the methods of its fields.
+/// A handle is a `&mut Edit<T>`, but that of plain data is a [`Plain`], so that one star reaches
+/// the value: `*c.hits() += 1`. Its [`edit`](Plain::edit) is the `&mut Edit<T>`, which has `pin`. A
+/// `#[flat]` type that is `Copy` takes two, as in `**block.term() = Term::Ret(0)`, because its
+/// handle has the methods of its fields.
 ///
 /// # Lifetimes
 ///

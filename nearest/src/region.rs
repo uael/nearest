@@ -19,17 +19,18 @@ use crate::{
 ///
 /// The bytes are those of the [`Storage`] `S`, by default a block of the global allocator, which
 /// grows as the region needs. [`new_in`](Self::new_in) and [`from_bytes_in`](Self::from_bytes_in)
-/// make a region in another storage, and everything else is the same there. A region holds at most
-/// what the pointers of its root reach, 2 GiB by default (see [`Offset`](crate::Offset#width)).
+/// make a region in another storage, such as an array on the stack. A region holds at most what the
+/// pointers of its root reach, almost 2 GiB by default (see [`Offset`](crate::Offset#width)).
 ///
 /// # The `serde` feature
 ///
-/// With the feature `serde`, which turns on `alloc`, a region is `Serialize` and `Deserialize`, as
-/// its bytes. It writes those of [`as_bytes`](Self::as_bytes) if they load back, or else those of a
-/// copy, and gives an error if these do not load either. Reading checks the bytes as
-/// [`from_bytes_in`](Self::from_bytes_in) does, in any storage with a `Default`, and an [`Error`]
-/// becomes the error of the format. A format without bytes, such as JSON, gets a sequence of
-/// numbers.
+/// With the feature `serde`, a region is `Serialize` and `Deserialize`, as its bytes. It writes
+/// them with `serialize_bytes`: those of [`as_bytes`](Self::as_bytes) if they load back, or else
+/// those of a copy, and it gives an error if these do not load either. The feature turns on
+/// `alloc`, because the copy, and a sequence of bytes that is read, need the heap. Reading checks
+/// the bytes as [`from_bytes_in`](Self::from_bytes_in) does, in any storage with a `Default`, and
+/// an [`Error`] becomes the error of the format. A format without bytes, such as JSON, gets a
+/// sequence of numbers.
 ///
 /// The bytes have the layout of the target, and its byte order unless the types fix one (see
 /// [`Offset`](crate::Offset#byte-order)).
@@ -95,11 +96,13 @@ impl<T: Flat> Region<T> {
   /// #[flat]
   /// enum Expr { Lit(i64), Add(Near<Expr>, Near<Expr>) }
   ///
-  /// let r = Region::new(Expr::add(Expr::Lit(1), Expr::Lit(2)));
+  /// let mut r = Region::new(Expr::add(Expr::Lit(1), Expr::Lit(2)));
   /// assert!(matches!(&*r, Expr::Add(a, _) if matches!(**a, Expr::Lit(1))));
-  /// // A copy into a new region keeps only what is reachable.
+  /// // The copy leaves out the sum, which nothing reaches any more.
+  /// r.edit().set(Expr::Lit(3));
   /// let compact = Region::new(&*r);
-  /// assert_eq!(compact.byte_len(), r.byte_len());
+  /// assert!(matches!(&*compact, Expr::Lit(3)));
+  /// assert!(compact.byte_len() < r.byte_len());
   /// ```
   pub fn new(value: impl Emit<T>) -> Self {
     Self::new_in(value, Buf::new(Global))
@@ -273,8 +276,10 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// Loads a region from the bytes of one, in `storage`.
   ///
   /// The bytes are copied into the storage, from any address, and checked there as
-  /// [`view`](crate::view) checks them. Nothing is rearranged, and edits append after them.
-  /// [`as_bytes`](Self::as_bytes) says which regions have bytes that load.
+  /// [`view`](crate::view) checks them. Nothing is rearranged, and edits append after them. The
+  /// first element that is added to a loaded list moves the list to a new block, because the bytes
+  /// after its elements may belong to another value. [`as_bytes`](Self::as_bytes) says which
+  /// regions have bytes that load.
   ///
   /// # Errors
   ///
@@ -332,7 +337,8 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// and editing the region rely on all that it checks.
   ///
   /// Bytes that it or [`view`](crate::view) accepted are such bytes, in every build in which `T`
-  /// has the same layout. Those that [`as_bytes`](Self::as_bytes) returns may not be, as it says.
+  /// and all that it points to have the same layout, byte order, rules and limits. Those that
+  /// [`as_bytes`](Self::as_bytes) returns may not be, as it says.
   ///
   /// # Examples
   ///
@@ -390,9 +396,10 @@ impl<T, S: Storage> Deref for Region<T, S> {
 
 /// Copies the bytes in use into a clone of the storage, with one `memcpy`.
 ///
-/// For a [`Buf`](crate::Buf) this is one allocation. The copy has as much room for its next edits
-/// as the region had, without what [`reserve`](Region::reserve) asked for.
-/// `Region::new_in(&*region, storage)` copies only what is reachable.
+/// For a [`Buf`](crate::Buf) this is one allocation, with as much room for the next edits as the
+/// region had, without what [`reserve`](Region::reserve) asked for. An array is copied before that,
+/// since its clone has bytes of its own. A borrowed slice has no clone: `Region::new_in(&*region,
+/// storage)` copies a region into any storage, and only what is reachable.
 ///
 /// # Panics
 ///
