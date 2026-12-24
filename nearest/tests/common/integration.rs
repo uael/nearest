@@ -1477,10 +1477,9 @@ fn builders_write_the_compact_image() {
     NonZero::new(1).unwrap(),
     NonZero::new(2).unwrap(),
   )));
-  // A list whose iterator lied about its length: spare room, or a list that grew. Its elements hold
-  // no pointers, so both load.
+  // A list whose iterator lied about its length: one with spare room, and one that grew. Both load.
   for (n, hint) in [(3, 1000), (40, 3)] {
-    let mut r = region(Inst::new(0, Near::from_iter(Liar { n, hint })));
+    let mut r = region(Inst::new(0, Near::from_iter(Liar { items: 0..n, hint })));
     assert!(Region::<Inst>::load(r.as_bytes().unwrap()).is_ok());
     assert!(Region::<Inst>::load(&compact_bytes(&r)).is_ok());
     let len = r.byte_len();
