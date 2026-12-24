@@ -43,12 +43,15 @@ error[E0277]: the trait bound `String: Scalar` is not satisfied
   = note: required for `String` to implement `Pun`
   = note: this error originates in the derive macro `::nearest::puns::Pun` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: the trait bound `String: Flat` is not satisfied
+error[E0277]: a region cannot store `String`
  --> tests/compile-fail/flat_non_flat_field.rs:4:1
   |
 4 | #[flat]
-  | ^^^^^^^ the trait `Flat` is not implemented for `String`
+  | ^^^^^^^ not plain data, a `Near` or a `#[flat]` type
   |
+  = help: the trait `Flat` is not implemented for `String`
+  = note: a number has a fixed width, such as a `u32` in place of a `usize`
+  = note: what owns memory is behind a `Near`: a `Near<str>`, a `Near<[T]>` or a `Near<T>`
   = help: the following other types implement trait `Flat`:
             Near<T, O>
             Near<[T], O>
@@ -81,14 +84,17 @@ error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and 
           and $N others
   = note: required for `String` to implement `Pun`
 
-error[E0277]: the trait bound `String: Flat` is not satisfied
+error[E0277]: a region cannot store `String`
  --> tests/compile-fail/flat_non_flat_field.rs:5:18
   |
 4 | #[flat]
   | ------- in this attribute macro expansion
 5 | struct S { name: String }
-  |                  ^^^^^^ the trait `Flat` is not implemented for `String`
+  |                  ^^^^^^ not plain data, a `Near` or a `#[flat]` type
   |
+  = help: the trait `Flat` is not implemented for `String`
+  = note: a number has a fixed width, such as a `u32` in place of a `usize`
+  = note: what owns memory is behind a `Near`: a `Near<str>`, a `Near<[T]>` or a `Near<T>`
   = help: the following other types implement trait `Flat`:
             Near<T, O>
             Near<[T], O>
@@ -219,14 +225,17 @@ note: required by a bound in `nearest::Flat::reference`
   |   fn reference<'a, 'e: 'a, S: Storage + 'e>(
   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: the trait bound `String: Flat` is not satisfied
+error[E0277]: a region cannot store `String`
  --> tests/compile-fail/flat_non_flat_field.rs:5:18
   |
 4 | #[flat]
   | ------- in this attribute macro expansion
 5 | struct S { name: String }
-  |                  ^^^^^^ the trait `Flat` is not implemented for `String`
+  |                  ^^^^^^ not plain data, a `Near` or a `#[flat]` type
   |
+  = help: the trait `Flat` is not implemented for `String`
+  = note: a number has a fixed width, such as a `u32` in place of a `usize`
+  = note: what owns memory is behind a `Near`: a `Near<str>`, a `Near<[T]>` or a `Near<T>`
   = help: the following other types implement trait `Flat`:
             Near<T, O>
             Near<[T], O>

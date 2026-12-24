@@ -1,21 +1,21 @@
-error[E0277]: the trait bound `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>: Emit<Expr>` is not satisfied
+error[E0277]: `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>` cannot be written as `Expr`
   --> tests/compile-fail/edit_near_new_for_boxed_field.rs:10:33
    |
 10 |   let _ = Region::new(Expr::neg(Near::new(Expr::Lit(1))));
-   |                       --------- ^^^^^^^^^^^^^^^^^^^^^^^ the trait `Emit<Expr>` is not implemented for `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>`
+   |                       --------- ^^^^^^^^^^^^^^^^^^^^^^^ not a value, a copy or a builder of `Expr`
    |                       |
    |                       required by a bound introduced by this call
    |
+   = help: the trait `Emit<Expr>` is not implemented for `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>`
+   = note: for a field `Near<X>`, a constructor takes what is written as an `X`
+   = note: an optional pointer is written as `None` or `Near::new(..)`
+   = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
    = help: the following other types implement trait `Emit<T>`:
              `&T` implements `Emit<T>`
              `&[T]` implements `Emit<Near<[T], O>>`
              `&str` implements `Emit<Near<str, O>>`
-             `()` implements `Emit<Near<[T], O>>`
-             `(L,)` implements `Emit<Near<[T], O>>`
-             `(K, L)` implements `Emit<Near<[T], O>>`
-             `(J, K, L)` implements `Emit<Near<[T], O>>`
-             `(I, J, K, L)` implements `Emit<Near<[T], O>>`
-           and $N others
+             `Old<'_, T, S>` implements `Emit<T>`
+             `[E; N]` implements `Emit<Near<[T], O>>`
 note: required by a bound in `_::<impl Expr>::neg`
   --> tests/compile-fail/edit_near_new_for_boxed_field.rs:4:1
    |
@@ -24,22 +24,22 @@ note: required by a bound in `_::<impl Expr>::neg`
  5 | enum Expr { Lit(i64), Neg(Near<Expr>), Add(Near<Expr>, Near<Expr>) }
    = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: the trait bound `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>: Emit<Expr>` is not satisfied
+error[E0277]: `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>` cannot be written as `Expr`
   --> tests/compile-fail/edit_near_new_for_boxed_field.rs:10:23
    |
 10 |   let _ = Region::new(Expr::neg(Near::new(Expr::Lit(1))));
-   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Emit<Expr>` is not implemented for `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>`
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a value, a copy or a builder of `Expr`
    |
+   = help: the trait `Emit<Expr>` is not implemented for `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>`
+   = note: for a field `Near<X>`, a constructor takes what is written as an `X`
+   = note: an optional pointer is written as `None` or `Near::new(..)`
+   = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
    = help: the following other types implement trait `Emit<T>`:
              `&T` implements `Emit<T>`
              `&[T]` implements `Emit<Near<[T], O>>`
              `&str` implements `Emit<Near<str, O>>`
-             `()` implements `Emit<Near<[T], O>>`
-             `(L,)` implements `Emit<Near<[T], O>>`
-             `(K, L)` implements `Emit<Near<[T], O>>`
-             `(J, K, L)` implements `Emit<Near<[T], O>>`
-             `(I, J, K, L)` implements `Emit<Near<[T], O>>`
-           and $N others
+             `Old<'_, T, S>` implements `Emit<T>`
+             `[E; N]` implements `Emit<Near<[T], O>>`
 note: required by a bound in `_::<impl Expr>::neg`
   --> tests/compile-fail/edit_near_new_for_boxed_field.rs:4:1
    |
@@ -48,22 +48,22 @@ note: required by a bound in `_::<impl Expr>::neg`
  5 | enum Expr { Lit(i64), Neg(Near<Expr>), Add(Near<Expr>, Near<Expr>) }
    = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: the trait bound `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>: Emit<Expr>` is not satisfied
+error[E0277]: `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>` cannot be written as `Expr`
   --> tests/compile-fail/edit_near_new_for_boxed_field.rs:10:11
    |
 10 |   let _ = Region::new(Expr::neg(Near::new(Expr::Lit(1))));
-   |           ^^^^^^^^^^^ the trait `Emit<Expr>` is not implemented for `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>`
+   |           ^^^^^^^^^^^ not a value, a copy or a builder of `Expr`
    |
+   = help: the trait `Emit<Expr>` is not implemented for `impl Emit<Near<Expr, _>> + Emit<Option<Near<Expr, _>>>`
+   = note: for a field `Near<X>`, a constructor takes what is written as an `X`
+   = note: an optional pointer is written as `None` or `Near::new(..)`
+   = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
    = help: the following other types implement trait `Emit<T>`:
              `&T` implements `Emit<T>`
              `&[T]` implements `Emit<Near<[T], O>>`
              `&str` implements `Emit<Near<str, O>>`
-             `()` implements `Emit<Near<[T], O>>`
-             `(L,)` implements `Emit<Near<[T], O>>`
-             `(K, L)` implements `Emit<Near<[T], O>>`
-             `(J, K, L)` implements `Emit<Near<[T], O>>`
-             `(I, J, K, L)` implements `Emit<Near<[T], O>>`
-           and $N others
+             `Old<'_, T, S>` implements `Emit<T>`
+             `[E; N]` implements `Emit<Near<[T], O>>`
 note: required by a bound in `_::<impl Expr>::neg`
   --> tests/compile-fail/edit_near_new_for_boxed_field.rs:4:1
    |

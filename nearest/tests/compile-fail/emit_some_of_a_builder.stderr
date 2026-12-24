@@ -1,0 +1,73 @@
+error[E0277]: `Option<impl Emit<Near<Node, _>> + Emit<Option<Near<Node, _>>>>` cannot be written as `Option<Near<Node>>`
+ --> tests/compile-fail/emit_some_of_a_builder.rs:8:33
+  |
+8 |   let _ = Region::new(Node::new(Some(Near::new(Node::new(None)))));
+  |                       --------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a value, a copy or a builder of `Option<Near<Node>>`
+  |                       |
+  |                       required by a bound introduced by this call
+  |
+  = help: the trait `Emit<Option<Near<Node>>>` is not implemented for `Option<impl Emit<Near<Node, _>> + Emit<Option<Near<Node, _>>>>`
+  = note: for a field `Near<X>`, a constructor takes what is written as an `X`
+  = note: an optional pointer is written as `None` or `Near::new(..)`
+  = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
+  = help: the following other types implement trait `Emit<T>`:
+            `&T` implements `Emit<T>`
+            `&[T]` implements `Emit<Near<[T], O>>`
+            `&str` implements `Emit<Near<str, O>>`
+            `NodeInit<__F0>` implements `Emit<Node>`
+            `Old<'_, T, S>` implements `Emit<T>`
+            `[E; N]` implements `Emit<Near<[T], O>>`
+note: required by a bound in `_::<impl Node>::new`
+ --> tests/compile-fail/emit_some_of_a_builder.rs:4:1
+  |
+4 | #[flat]
+  | ^^^^^^^ required by this bound in `_::<impl Node>::new`
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Option<impl Emit<Near<Node, _>> + Emit<Option<Near<Node, _>>>>` cannot be written as `Option<Near<Node>>`
+ --> tests/compile-fail/emit_some_of_a_builder.rs:8:23
+  |
+8 |   let _ = Region::new(Node::new(Some(Near::new(Node::new(None)))));
+  |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a value, a copy or a builder of `Option<Near<Node>>`
+  |
+  = help: the trait `Emit<Option<Near<Node>>>` is not implemented for `Option<impl Emit<Near<Node, _>> + Emit<Option<Near<Node, _>>>>`
+  = note: for a field `Near<X>`, a constructor takes what is written as an `X`
+  = note: an optional pointer is written as `None` or `Near::new(..)`
+  = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
+  = help: the following other types implement trait `Emit<T>`:
+            `&T` implements `Emit<T>`
+            `&[T]` implements `Emit<Near<[T], O>>`
+            `&str` implements `Emit<Near<str, O>>`
+            `NodeInit<__F0>` implements `Emit<Node>`
+            `Old<'_, T, S>` implements `Emit<T>`
+            `[E; N]` implements `Emit<Near<[T], O>>`
+note: required by a bound in `_::<impl Node>::new`
+ --> tests/compile-fail/emit_some_of_a_builder.rs:4:1
+  |
+4 | #[flat]
+  | ^^^^^^^ required by this bound in `_::<impl Node>::new`
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Option<impl Emit<Near<Node, _>> + Emit<Option<Near<Node, _>>>>` cannot be written as `Option<Near<Node>>`
+ --> tests/compile-fail/emit_some_of_a_builder.rs:8:11
+  |
+8 |   let _ = Region::new(Node::new(Some(Near::new(Node::new(None)))));
+  |           ^^^^^^^^^^^ not a value, a copy or a builder of `Option<Near<Node>>`
+  |
+  = help: the trait `Emit<Option<Near<Node>>>` is not implemented for `Option<impl Emit<Near<Node, _>> + Emit<Option<Near<Node, _>>>>`
+  = note: for a field `Near<X>`, a constructor takes what is written as an `X`
+  = note: an optional pointer is written as `None` or `Near::new(..)`
+  = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
+  = help: the following other types implement trait `Emit<T>`:
+            `&T` implements `Emit<T>`
+            `&[T]` implements `Emit<Near<[T], O>>`
+            `&str` implements `Emit<Near<str, O>>`
+            `NodeInit<__F0>` implements `Emit<Node>`
+            `Old<'_, T, S>` implements `Emit<T>`
+            `[E; N]` implements `Emit<Near<[T], O>>`
+note: required by a bound in `_::<impl Node>::new`
+ --> tests/compile-fail/emit_some_of_a_builder.rs:4:1
+  |
+4 | #[flat]
+  | ^^^^^^^ required by this bound in `_::<impl Node>::new`
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)

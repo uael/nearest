@@ -478,6 +478,12 @@ unsafe fn read_len<O: Offset, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize
 /// assert_flat::<Near<[Point]>>();
 /// assert_flat::<Option<Near<Point>>>();
 /// ```
+#[diagnostic::on_unimplemented(
+  message = "a region cannot store `{Self}`",
+  label = "not plain data, a `Near` or a `#[flat]` type",
+  note = "a number has a fixed width, such as a `u32` in place of a `usize`",
+  note = "what owns memory is behind a `Near`: a `Near<str>`, a `Near<[T]>` or a `Near<T>`"
+)]
 pub unsafe trait Flat: Pun + Sized + 'static {
   /// The handle of a place that holds a `Self`: see [`Edit`](crate::Edit).
   ///
@@ -910,6 +916,15 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 /// assert_eq!(b.parent.as_ref().map(|p| &*p.title), Some("a"));
 /// assert_eq!(b.tags[..], [1, 2]);
 /// ```
+// An error lists the types that implement the trait. It leaves out those of `do_not_recommend`: the
+// builders of a private type, whose functions the notes name, and the tuples, which fill the list.
+#[diagnostic::on_unimplemented(
+  message = "`{Self}` cannot be written as `{T}`",
+  label = "not a value, a copy or a builder of `{T}`",
+  note = "for a field `Near<X>`, a constructor takes what is written as an `X`",
+  note = "an optional pointer is written as `None` or `Near::new(..)`",
+  note = "a list is written as an array, a tuple, a slice or `Near::from_iter(..)`"
+)]
 pub unsafe trait Emit<T: Flat> {
   /// Writes `self` as a `T` at `at`.
   ///
@@ -952,6 +967,7 @@ unsafe impl<T: Flat> Emit<T> for &T {
 /// Builder made by [`Near::new`].
 pub struct New<E>(pub E);
 
+#[diagnostic::do_not_recommend]
 // SAFETY: allocates and writes the pointee, then links to it.
 unsafe impl<T: Flat, O: Offset, E: Emit<T>> Emit<Near<T, O>> for New<E> {
   unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
@@ -965,6 +981,7 @@ unsafe impl<T: Flat, O: Offset, E: Emit<T>> Emit<Near<T, O>> for New<E> {
   }
 }
 
+#[diagnostic::do_not_recommend]
 // SAFETY: `Some(near)` has the bytes of `near`.
 unsafe impl<T: Flat, O: Offset, E: Emit<T>> Emit<Option<Near<T, O>>> for New<E> {
   unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
@@ -997,6 +1014,7 @@ unsafe impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
 /// Builder made by [`Near::from_iter`].
 pub struct Seq<I>(pub I);
 
+#[diagnostic::do_not_recommend]
 // SAFETY: writes the elements into a list, then links to it.
 unsafe impl<T: Flat, O: Offset, I: IntoIterator<Item: Emit<T>>> Emit<Near<[T], O>> for Seq<I> {
   unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
@@ -1021,6 +1039,7 @@ unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> f
 /// Implements `Emit` for tuples of every length from the given one down to `()`.
 macro_rules! tuples {
   ($($e:ident $x:ident)*) => {
+    #[diagnostic::do_not_recommend]
     // SAFETY: as for `Seq`.
     unsafe impl<T: Flat, O: Offset, $($e: Emit<T>),*> Emit<Near<[T], O>> for ($($e,)*) {
       unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
