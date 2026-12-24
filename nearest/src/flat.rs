@@ -1434,8 +1434,7 @@ impl<O: Offset> List<O> {
   ///
   /// # Safety
   /// As for [`open`](Self::open), and `to` is a position after the elements, where the bytes up to
-  /// the end of the tail are allocated. It is a multiple of
-  /// `sink.unit(after)` away from `tail.at`.
+  /// the end of the tail are allocated. It is a multiple of `sink.unit(after)` away from `tail.at`.
   unsafe fn slide<T: Flat, S: Storage>(
     &mut self,
     sink: &mut Sink<S>,

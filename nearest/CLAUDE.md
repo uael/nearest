@@ -185,7 +185,9 @@ the only moves are `Old` (affine, one use) and list operations.
 
 Nothing that held a value is freed, and bytes no longer reachable from the root are never written
 again, but for the spare room of a list, into which no `Old` leads. Positions stay valid when the
-buffer grows. So an `Old` stays intact, with all it points to, for the whole edit.
+buffer grows, and only what a builder has just written moves, before anything but the elements of
+its list leads to it ([Lists](#lists)). So an `Old` stays intact, with all it points to, for the
+whole edit.
 
 ### Copies and moves
 
@@ -363,11 +365,23 @@ is used to its last byte. Any other full list moves to a new block of twice the 
 pointer is aimed again.
 
 A list that takes the items of an iterator (a builder, `extend`) reserves the lower bound of the
-size hint. For the items after it, a list at the end takes as much room again as it has, as far as
-that room is zeroed already, and gives back what it did not fill (`List::extend`). That is still
-zero, as [the bytes in use](#the-bytes-in-use) need. It keeps the room that it had before, which can
-hold elements that left it, and the room of a move, or lists that take items in turn would move each
-time. If the iterator yields less than its hint, the list keeps its spare room.
+size hint. If the iterator yields less, the list keeps its spare room. If it yields more, the list
+grows where it is (`List::extend`), so that a parser builds a region in one pass, whose bytes are
+those of a copy:
+
+- What stands after the list is then only what its new elements point to. All that was being written
+  before them has a lower position. So this tail moves up, by a multiple of its largest alignment,
+  and the new elements are aimed again. A pointer within the tail moves with its pointee.
+- An `Old` breaks this, because what it points to stays where it was: a pointer in the tail, or one
+  of an element, can lead out of the tail. The `Sink` counts each `Old` with pointers that it takes
+  (`Sink::moved`). Once there is one, the list moves instead, as after a `push`, and what comes after
+  it then is a new tail.
+- The list takes as much room again as it has, or an eighth of the tail if that is more, so that a
+  long tail moves few times. A storage that does not grow gives at most half of what it has left. In
+  the end the tail moves back over the room that was not filled, and the bytes that it leaves are
+  zeroed, as [the bytes in use](#the-bytes-in-use) need.
+- The list keeps the room that it had before, which can hold elements that left it, and the room of
+  a move, or lists that take items in turn would move each time.
 
 ## The pinned view
 

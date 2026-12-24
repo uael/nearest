@@ -868,9 +868,10 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
 
 /// Appends the items of an iterator to a list.
 ///
-/// The list grows once for as many items as the lower bound of the iterator's `size_hint` says, and
-/// as [`push`](Place::push) does for the others. If the iterator panics, the list keeps the elements
-/// that it had.
+/// The list grows once for as many items as the lower bound of the iterator's `size_hint` says. If
+/// there are more, a list that does not stand at the end of the region moves there, and then takes
+/// them as [`Near::from_iter`] does. If the iterator panics, the list keeps the elements that it
+/// had.
 ///
 /// # Examples
 ///

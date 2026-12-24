@@ -248,9 +248,8 @@ impl<T: Flat, S: Storage> Region<T, S> {
   ///   a type with padding, a list of such a type as a slice, or a [pinned view](crate::Place::pin)
   ///   of a type with padding or pointers. An assignment through it can leave the padding
   ///   uninitialized.
-  /// - A loader wants the pointees in the order in which a copy writes them. An edit can put one
-  ///   out of this order, and so can an iterator with more items than its `size_hint` says, if these
-  ///   have pointees of their own. [`view`](crate::view) tells whether the bytes load.
+  /// - A loader wants the pointees in the order in which a copy writes them, and an edit can put
+  ///   one out of this order. [`view`](crate::view) tells whether the bytes load.
   ///
   /// # Examples
   ///
