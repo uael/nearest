@@ -47,6 +47,12 @@
 !xtask/src/
 !xtask/**/*.rs
 
+# Rust (test-macros)
+!test-macros/
+!test-macros/Cargo.toml
+!test-macros/src/
+!test-macros/**/*.rs
+
 # Claude
 !CLAUDE.md
 !.claude/

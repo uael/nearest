@@ -38,7 +38,7 @@ error[E0080]: evaluation panicked: no such field
  --> tests/compile-fail/flat_variant_taken_away.rs:5:1
   |
 5 | #[flat]
-  | ^^^^^^^ evaluation of `_::<impl nearest::Flat for E>::shift::{constant#0}` failed inside this call
+  | ^^^^^^^ evaluation of `_::<impl nearest::Flat for E>::shift::{constant#1}` failed inside this call
   |
 note: inside `nearest::__private::variant_offset::<E>`
  --> src/flat.rs

@@ -542,6 +542,12 @@ pub mod __private {
   use crate::Storage;
   pub use crate::flat::{Bump, Sink, byte_tag, fits, numbered, variant_offset};
 
+  /// Names the type of the field `N` of a `#[flat]` type, counted over all its variants.
+  pub trait Field<const N: usize> {
+    /// The type, as it is written in the type.
+    type Type;
+  }
+
   /// Names the handle of a variant with several fields, for `XMut`.
   pub trait Variant<const I: u8> {
     /// The handle, during the edit `'e`, in a region of the storage `S`.

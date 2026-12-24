@@ -106,6 +106,33 @@ note: required by a bound in `Flat`
   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `u8: Offset` is not satisfied
+ --> tests/compile-fail/near_width_not_an_offset.rs:5:21
+  |
+4 | #[flat]
+  | ------- in this attribute macro expansion
+5 | struct Byte { next: Option<Near<Byte, u8>> }
+  |                     ^^^^^^ the trait `Offset` is not implemented for `u8`
+  |
+help: the following other types implement trait `Offset`
+ --> src/near.rs
+  |
+  |     unsafe impl Offset for $t {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     |
+  |     `i16`
+  |     `i32`
+  |     `i64`
+...
+  | offsets!(i16, i32, i64);
+  | ----------------------- in this macro invocation
+note: required by a bound in `Near`
+ --> src/near.rs
+  |
+  | pub struct Near<T: ?Sized, O: Offset = i32> {
+  |                               ^^^^^^ required by this bound in `Near`
+  = note: this error originates in the attribute macro `flat` which comes from the expansion of the macro `offsets` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `u8: Offset` is not satisfied
  --> tests/compile-fail/near_width_not_an_offset.rs:4:1
   |
 4 | #[flat]
@@ -178,8 +205,10 @@ help: the trait `Pun` is conditionally implemented for `Option<T>`
 error[E0277]: the trait bound `u8: Offset` is not satisfied
  --> tests/compile-fail/near_width_not_an_offset.rs:5:21
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct Byte { next: Option<Near<Byte, u8>> }
-  |                     ^^^^^^^^^^^^^^^^^^^^^^ the trait `Offset` is not implemented for `u8`
+  |                     ^^^^^^ the trait `Offset` is not implemented for `u8`
   |
 help: the following other types implement trait `Offset`
  --> src/near.rs
@@ -193,12 +222,15 @@ help: the following other types implement trait `Offset`
 ...
   | offsets!(i16, i32, i64);
   | ----------------------- in this macro invocation
-note: required by a bound in `Near`
- --> src/near.rs
+  = note: required for `Option<Near<Byte, u8>>` to implement `Flat`
+note: required by a bound in `nearest::Emit::emit`
+ --> src/flat.rs
   |
-  | pub struct Near<T: ?Sized, O: Offset = i32> {
-  |                               ^^^^^^ required by this bound in `Near`
-  = note: this error originates in the macro `offsets` (in Nightly builds, run with -Z macro-backtrace for more info)
+  | pub unsafe trait Emit<T: Flat> {
+  |                          ^^^^ required by this bound in `Emit::emit`
+...
+  |   unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize);
+  = note: this error originates in the attribute macro `flat` which comes from the expansion of the macro `offsets` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
  --> tests/compile-fail/near_width_not_an_offset.rs:5:21
@@ -227,8 +259,10 @@ note: required by a bound in `nearest::Flat::wrap`
 error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
  --> tests/compile-fail/near_width_not_an_offset.rs:5:21
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct Byte { next: Option<Near<Byte, u8>> }
-  |                     ^^^^^^^^^^^^^^^^^^^^^^ not a `Pun` type
+  |                     ^^^^^^ not a `Pun` type
   |
   = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
@@ -246,7 +280,30 @@ note: required by a bound in `nearest::Flat::REACH`
   |                        ^^^ required by this bound in `Flat::REACH`
 ...
   |   const REACH: u64 = u64::MAX;
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `u8: Offset` is not satisfied
+ --> tests/compile-fail/near_width_not_an_offset.rs:5:21
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
+5 | struct Byte { next: Option<Near<Byte, u8>> }
+  |                     ^^^^^^ the trait `Offset` is not implemented for `u8`
+  |
+help: the following other types implement trait `Offset`
+ --> src/near.rs
+  |
+  |     unsafe impl Offset for $t {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     |
+  |     `i16`
+  |     `i32`
+  |     `i64`
+...
+  | offsets!(i16, i32, i64);
+  | ----------------------- in this macro invocation
+  = note: required for `Option<Near<Byte, u8>>` to implement `Flat`
+  = note: this error originates in the attribute macro `flat` which comes from the expansion of the macro `offsets` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
  --> tests/compile-fail/near_width_not_an_offset.rs:4:1
@@ -275,8 +332,10 @@ note: required by a bound in `nearest::Flat::store`
 error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
  --> tests/compile-fail/near_width_not_an_offset.rs:5:21
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct Byte { next: Option<Near<Byte, u8>> }
-  |                     ^^^^^^^^^^^^^^^^^^^^^^ not a `Pun` type
+  |                     ^^^^^^ not a `Pun` type
   |
   = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
@@ -294,7 +353,7 @@ note: required by a bound in `nearest::Flat::shift`
   |                        ^^^ required by this bound in `Flat::shift`
 ...
   |   unsafe fn shift(base: *mut u8, at: usize, d: isize);
-  |
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `u8: Offset` is not satisfied
  --> tests/compile-fail/near_width_not_an_offset.rs:4:1
@@ -324,8 +383,10 @@ note: required by a bound in `Near`
 error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
  --> tests/compile-fail/near_width_not_an_offset.rs:5:21
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct Byte { next: Option<Near<Byte, u8>> }
-  |                     ^^^^^^^^^^^^^^^^^^^^^^ not a `Pun` type
+  |                     ^^^^^^ not a `Pun` type
   |
   = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
@@ -343,7 +404,37 @@ note: required by a bound in `nearest::Flat::reference`
   |                        ^^^ required by this bound in `Flat::reference`
 ...
   |   fn reference<'a, 'e: 'a, S: Storage + 'e>(
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `u8: Offset` is not satisfied
+ --> tests/compile-fail/near_width_not_an_offset.rs:5:21
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
+5 | struct Byte { next: Option<Near<Byte, u8>> }
+  |                     ^^^^^^ the trait `Offset` is not implemented for `u8`
+  |
+help: the following other types implement trait `Offset`
+ --> src/near.rs
+  |
+  |     unsafe impl Offset for $t {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     |
+  |     `i16`
+  |     `i32`
+  |     `i64`
+...
+  | offsets!(i16, i32, i64);
+  | ----------------------- in this macro invocation
+  = note: required for `Option<Near<Byte, u8>>` to implement `Flat`
+note: required by a bound in `Place::<'e, T, S>::field`
+ --> src/edit.rs
+  |
+  | impl<'e, T, S: Storage + 'e> Place<'e, T, S> {
+...
+  |   pub unsafe fn field<U: Flat>(this: &mut Self, off: usize) -> &mut U::Edit<'e, S> {
+  |                          ^^^^ required by this bound in `Place::<'e, T, S>::field`
+  = note: this error originates in the attribute macro `flat` which comes from the expansion of the macro `offsets` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `u8: Offset` is not satisfied
  --> tests/compile-fail/near_width_not_an_offset.rs:4:1

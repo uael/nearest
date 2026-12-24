@@ -1,0 +1,8 @@
+error[E0133]: access to union field is unsafe and requires unsafe block
+ --> tests/compile-fail/flat_becomes_union.rs:6:1
+  |
+6 | #[flat]
+  | ^^^^^^^ access to union field
+  |
+  = note: the field may not be properly initialized: using uninitialized data will cause undefined behavior
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
