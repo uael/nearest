@@ -158,7 +158,7 @@ fn storage_of_any_content() {
   }
   {
     let mut r = nearest::Region::<[u32; 16], _>::new_in([0; 16], &mut bytes[1..]);
-    *r.edit() = [u32::MAX; 16];
+    **r.edit() = [u32::MAX; 16];
   }
   let r = nearest::Region::new_in(&*heap, &mut bytes[1..]);
   assert_eq!(r.as_bytes(), heap.as_bytes());

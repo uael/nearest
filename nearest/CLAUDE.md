@@ -39,6 +39,8 @@ The docs of `Flat` list them. The compiler checks what each must be where it is 
 
 - `fits`, a `const` block that every way into a region instantiates (a build, an edit, a load, also
   an unchecked one): aligned to at most `ALIGN`, of a size other than zero, without drop glue.
+  So `Infallible` is refused at the root and behind a pointer, and stored in a variant that is
+  never made, such as one that only a later step of a compiler has.
 - `fits_behind`, the same wherever a pointer is built, edited, copied or checked: its pointee holds
   no pointer that reaches less (see [Layout](#layout)).
 
@@ -262,12 +264,14 @@ It holds no address into the buffer, so it survives a growth. The references tha
 it, so they end before the next allocation ([one chain of handles](#one-chain-of-handles)). The
 handle of a `Near<T>` is that of its pointee.
 
-A getter gives a `Flat::Ref`: `&'a mut Edit<'e, T, S>`, but for plain data a `Plain`, the handle by
-value, whose `Deref` is the value. So one star reaches it as with a `&mut` (`*e.count() += 1`), and
-`Some(mut n) => *n += 1` works in a pattern. A `#[flat]` type that is `Copy` keeps a `&mut` to its
-handle, and two stars reach its value (`**e.term() = ..`). The macro cannot know that a type is
-`Copy`, since an impl can stand apart from its derive, and a `Ref` by value derefs to the value
-alone, which would hide the methods of the fields.
+A getter gives a `Flat::Ref`: `&'a mut Edit<'e, T, S>`, but for a number, a `bool` or a `char` a
+`Plain`, the handle by value, whose `Deref` is the value. So one star reaches it as with a `&mut`
+(`*e.count() += 1`), and `Some(mut n) => *n += 1` works in a pattern. A `Plain` derefs to the value
+alone, which would hide the methods that lead inside: `at` of an array, and those of the fields of a
+`#[flat]` type. So these keep a `&mut` to their handle, and where they are `Copy`, two stars reach
+the value (`**e.term() = ..`). They cannot have a `Plain` for that case alone: an impl for `[T; N]`
+does not know whether `T` is `Copy`, nor does the macro of a type, since the impl of `Copy` can
+stand apart from its derive.
 
 `'e` is the borrow of the region that `Region::edit` takes, the same for every handle of the edit,
 and `'a` the borrow of the parent handle. They are two because a moved value must outlive the borrow
@@ -473,6 +477,8 @@ enforce. The `miri` job of `ci.yml` says what runs under Miri, and on which targ
   [T]` of plain data.
 - **Reuse of the bytes that an edit left behind.** An `Old` relies on them ([an edit only
   appends](#an-edit-only-appends)). Compact with `Region::new(&*region)`.
+- **An array of builders for a `[T; N]`.** `Emit<[T; N]>` for every `[E; N]` with `E: Emit<T>` would
+  overlap with the `Emit` of the value itself, where `E` is `T`. A tuple of the builders writes it.
 - **`dyn` storage.** Who wants to choose at run time writes a storage that does.
 - **An edit of a borrowed buffer that already holds an image.** An assignment through a `&mut` to a
   type with padding writes uninitialized bytes, which the caller would find in his `&mut [u8]`.
