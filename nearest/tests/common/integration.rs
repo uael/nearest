@@ -1458,7 +1458,7 @@ fn malformed_images_are_rejected() {
   // The error.
   let err = Region::<Expr>::load(&[9]).err().unwrap();
   assert_eq!(err, nearest::Error::Invalid(nearest::puns::Error::Size));
-  assert_eq!(err.to_string(), format!("invalid region bytes: {}", nearest::puns::Error::Size));
+  assert_eq!(err.to_string(), "invalid region bytes: value does not have the size of the target type");
   let _: &dyn std::error::Error = &err;
   assert_eq!(format!("{err:?}"), "Invalid(Size)");
   assert_eq!(nearest::Error::Alloc.to_string(), "the storage did not give the bytes of the region");

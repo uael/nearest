@@ -127,7 +127,7 @@ fn invalid_bytes_are_an_error() {
   assert_de_tokens_error::<Region<Tree>>(&[Token::Bytes(cut)], &err.to_string());
   assert_de_tokens_error::<Region<Tree>>(
     &[Token::Bytes(&[])],
-    &format!("invalid region bytes: {}", nearest::puns::Error::Size),
+    "invalid region bytes: value does not have the size of the target type",
   );
   assert_de_tokens_error::<Region<Tree>>(
     &[Token::Str("x")],

@@ -7,7 +7,7 @@ error[E0080]: evaluation panicked: a rule casts the integer fields of its struct
   |   pub(crate) off: InPlace<O::NonZero>,
   |              ^^^ evaluation of `nearest::near::_::<impl nearest::puns::Pun for nearest::Near<str, Three>>::LAYOUT::{constant#1}::{constant#0}` failed inside this call
   |
-note: inside `nearest::puns::layout::Op::load_as::<NonZeroThree>`
+note: inside `Op::load_as::<NonZeroThree>`
  --> $RUST/core/src/panic.rs
   |
   = note: the failure occurred here
