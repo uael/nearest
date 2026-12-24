@@ -935,6 +935,21 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 /// assert_eq!(b.tags[..], [1, 2]);
 /// ```
 ///
+/// A `&T` of the region that you edit does not compile, since the edit can move its bytes. Copy the
+/// value into a region of its own first:
+///
+/// ```
+/// use nearest::{Near, Region, flat};
+///
+/// #[flat]
+/// struct Block { insts: Near<[u32]> }
+///
+/// let mut blocks = Region::<Near<[Block]>>::new([Block::new([1, 2])]);
+/// let copy = Region::new(&blocks[0]);
+/// blocks.edit().push(&*copy).insts().push(3);
+/// assert_eq!((&blocks[0].insts[..], &blocks[1].insts[..]), (&[1, 2][..], &[1, 2, 3][..]));
+/// ```
+///
 /// Each builder has a type of its own, so the arms of a `match` cannot return different ones. Write
 /// a variant that needs no builder first, then `set` the place in each arm:
 ///
