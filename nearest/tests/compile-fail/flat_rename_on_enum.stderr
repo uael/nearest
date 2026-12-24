@@ -1,0 +1,5 @@
+error: an enum has a constructor for each variant: write `rename` there
+ --> tests/compile-fail/flat_rename_on_enum.rs:4:17
+  |
+4 | #[flat(rename = "make")]
+  |                 ^^^^^^

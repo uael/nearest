@@ -79,8 +79,9 @@ struct Variant {
 impl Flat {
   /// Reads the type, and refuses one that a region cannot hold.
   fn read(attr: TokenStream, mut item: DeriveInput) -> syn::Result<Self> {
-    syn::meta::parser(read_args(&mut Args::default(), Place::Type)).parse2(attr)?;
-    take_args(&mut item.attrs, Place::Type)?;
+    let mut args = Args::default();
+    syn::meta::parser(read_args(&mut args, Place::Type)).parse2(attr)?;
+    let rename = take_args(&mut item.attrs, Place::Type, args)?.rename;
     // A type marked `#[pin_v2]` cannot have the bounded `Unpin` impl written below, which a pinned
     // value of a type that holds a pointer needs. One that another macro adds after this one runs
     // meets the impl instead, and the compiler rejects the two.
@@ -106,7 +107,7 @@ impl Flat {
         return Err(Error::new(u.union_token.span, "`#[flat]` does not support unions"));
       }
       Data::Struct(s) => {
-        let ctor = (!s.fields.is_empty()).then(|| format_ident!("new"));
+        let ctor = constructor(&s.fields, rename, format_ident!("new"), &mut vec![])?;
         let v = Variant { title: format!("a `{ident}`"), ctor, ..Variant::default() };
         vec![v.with_fields(&mut s.fields, &this, &params)?]
       }
@@ -114,18 +115,22 @@ impl Flat {
         if let Some(v) = e.variants.iter().nth(256) {
           return Err(Error::new_spanned(v, "`#[flat]` enums have at most 256 variants"));
         }
+        if let Some(name) = rename {
+          let msg = "an enum has a constructor for each variant: write `rename` there";
+          return Err(Error::new_spanned(name, msg));
+        }
         if e.variants.is_empty() {
           return Err(Error::new_spanned(ident, "`#[flat]` enums need at least one variant"));
         }
         let fieldless = e.variants.iter().all(|v| v.fields.is_empty());
         let mut ctors = vec![];
         let variant = |(index, v): (usize, &mut syn::Variant)| {
-          let rename = take_args(&mut v.attrs, Place::Variant)?.rename;
+          let rename = take_args(&mut v.attrs, Place::Variant, Args::default())?.rename;
           if let Some((eq, expr)) = &v.discriminant {
             let msg = "`#[flat]` numbers variants in order";
             return Err(Error::new_spanned(quote!(#eq #expr), msg));
           }
-          let ctor = constructor(v, rename.as_ref(), &mut ctors)?;
+          let ctor = constructor(&v.fields, rename, snake(&v.ident), &mut ctors)?;
           let name = &v.ident;
           // Without fields, the tag that the compiler gives to the name of the variant.
           let tag = if fieldless {
@@ -249,8 +254,8 @@ impl Flat {
     let name =
       name.map_or_else(|| format_ident!("{}Init", ident), |v| format_ident!("__NearestBuild{}", v));
     let doc = format!(
-      "The fields of {title}, as builders, by name and in any order: written as `{ident}::new` \
-       writes them."
+      "The fields of {title}, as builders, by name and in any order: written as \
+       `{ident}::{ctor}` writes them."
     );
     // A user cannot name the builder of a variant, so a compiler error does not suggest it.
     let (sees, doc, hide) = if self.is_enum() {
@@ -590,7 +595,7 @@ impl Variant {
     };
     self.members = fields.members().collect();
     for (k, f) in fields.iter_mut().enumerate() {
-      let into = take_args(&mut f.attrs, Place::Field)?.into;
+      let into = take_args(&mut f.attrs, Place::Field, Args::default())?.into;
       let (i, ty, member) = (self.index, &f.ty, &self.members[k]);
       if let Some(span) = into
         && is_pointer(ty)
@@ -729,29 +734,29 @@ fn has_repr(attrs: &[Attribute], is_enum: bool) -> syn::Result<bool> {
   Ok(fixed)
 }
 
-/// The name of the constructor of a variant, if it has fields: the one of `#[flat(rename = "..")]`,
-/// or its own in snake case. `taken` holds those of the variants before it.
+/// The name of the constructor of a struct or a variant, if it has `fields`: the one of
+/// `#[flat(rename = "..")]`, or its `own`. `taken` holds those of the variants before it.
 fn constructor(
-  v: &syn::Variant,
-  rename: Option<&Ident>,
+  fields: &Fields,
+  rename: Option<Ident>,
+  own: Ident,
   taken: &mut Vec<Ident>,
 ) -> syn::Result<Option<Ident>> {
-  let at = rename.unwrap_or(&v.ident);
-  if v.fields.is_empty() {
-    let msg = "a variant without fields has no constructor to rename";
-    return if rename.is_some() { Err(Error::new_spanned(at, msg)) } else { Ok(None) };
+  if fields.is_empty() {
+    let msg = "without fields there is no constructor to rename";
+    return rename.map_or(Ok(None), |name| Err(Error::new_spanned(name, msg)));
   }
-  let name = rename.cloned().unwrap_or_else(|| snake(&v.ident));
+  let name = rename.unwrap_or(own);
   if name.unraw() == "project" {
     let msg = "`project` is the method `#[flat]` generates for pinned values";
-    return Err(Error::new_spanned(at, msg));
+    return Err(Error::new_spanned(name, msg));
   }
   if taken.iter().any(|t| t.unraw() == name.unraw()) {
     let msg = format!(
       "another variant already has the constructor `{name}`: name one with `#[flat(rename = \
        \"..\")]`"
     );
-    return Err(Error::new_spanned(at, msg));
+    return Err(Error::new_spanned(name, msg));
   }
   taken.push(name.clone());
   Ok(Some(name))
@@ -765,7 +770,7 @@ enum Place {
   Field,
 }
 
-/// What `#[flat(..)]` says: on a variant, the name of its constructor; on a field, that its
+/// What `#[flat(..)]` says: on a struct or a variant, the name of its constructor; on a field, that its
 /// parameter takes `impl Into<..>` (where `into` is written).
 #[derive(Default)]
 struct Args {
@@ -792,13 +797,15 @@ fn read_args(args: &mut Args, place: Place) -> impl FnMut(ParseNestedMeta) -> sy
     }
     if !meta.path.is_ident("rename") {
       return Err(meta.error(match place {
-        Place::Type => "`#[flat]` takes no arguments",
+        Place::Type => "unknown argument: a struct takes `#[flat(rename = \"name\")]`",
         Place::Variant => "unknown argument: a variant takes `#[flat(rename = \"name\")]`",
         Place::Field => "unknown argument: a field takes `#[flat(into)]`",
       }));
     }
-    if place != Place::Variant {
-      return Err(meta.error("`rename` names the constructor of an enum variant: write it there"));
+    if place == Place::Field {
+      return Err(
+        meta.error("`rename` names a constructor: write it on the struct or the variant"),
+      );
     }
     if args.rename.is_some() {
       return Err(meta.error("`rename` is given twice"));
@@ -810,8 +817,8 @@ fn read_args(args: &mut Args, place: Place) -> impl FnMut(ParseNestedMeta) -> sy
   }
 }
 
-/// Takes the `#[flat(..)]` attributes out of `attrs` and reads them.
-fn take_args(attrs: &mut Vec<Attribute>, place: Place) -> syn::Result<Args> {
+/// Takes the `#[flat(..)]` attributes out of `attrs` and reads them into `args`.
+fn take_args(attrs: &mut Vec<Attribute>, place: Place, mut args: Args) -> syn::Result<Args> {
   if place != Place::Type
     && let Some(a) = attrs.iter().find(|a| a.path().is_ident("cfg"))
   {
@@ -819,7 +826,6 @@ fn take_args(attrs: &mut Vec<Attribute>, place: Place) -> syn::Result<Args> {
                cannot have one: write the whole type once for each `cfg`";
     return Err(Error::new_spanned(a, msg));
   }
-  let mut args = Args::default();
   let (ours, others) = mem::take(attrs).into_iter().partition(|a| a.path().is_ident("flat"));
   *attrs = others;
   for a in ours {

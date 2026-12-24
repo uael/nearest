@@ -2396,6 +2396,24 @@ mod names {
     kids: Lst<Self>,
   }
 
+  /// `new` is the one of the user, since the constructor of the fields has another name.
+  #[flat(rename = "build")]
+  #[derive(Clone, Copy, Debug, PartialEq)]
+  struct Id(u32);
+
+  impl Id {
+    const fn new(n: u32) -> Self {
+      Self(n + 1)
+    }
+  }
+
+  #[test]
+  fn a_struct_has_a_new_of_its_own() {
+    let mut r = region(Lst::new((const { Id::new(1) }, Id::build(5))));
+    r.edit().items().push(Id::build(7));
+    assert_eq!(r.items[..], [Id(2), Id(5), Id(7)]);
+  }
+
   #[test]
   fn reserved_names_and_self() {
     let mut led = region(Led::new(1, 2, false, "a"));

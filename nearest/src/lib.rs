@@ -62,12 +62,21 @@ pub use near::{Near, Offset};
 /// `None`, or what [`option`] returns. `XInit { name: "f", blocks: () }` takes the same as
 /// `X::new("f", ())`, in any order.
 ///
-/// `#[flat(rename = "name")]` gives the constructor of a variant another name, which two variants
-/// need when theirs would be the same. `#[flat(into)]` makes the parameter of a field of plain data
-/// an `impl Into` of its type:
+/// `#[flat(rename = "name")]` gives a constructor another name. A struct needs it to have a `new` of
+/// its own, and a variant when another one would have the same constructor. `#[flat(into)]` makes the
+/// parameter of a field of plain data an `impl Into` of its type:
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
+///
+/// #[flat(rename = "build")]
+/// #[derive(Clone, Copy, PartialEq, Debug)]
+/// struct Id(u32);
+///
+/// // Returns an `Id`, where `Id::build` returns a builder of one.
+/// impl Id {
+///   const fn new(n: u32) -> Self { Self(n) }
+/// }
 ///
 /// #[flat]
 /// enum Value {
@@ -80,6 +89,7 @@ pub use near::{Near, Offset};
 /// assert!(matches!(&*r, Value::Int(7)));
 /// let r = Region::new(Value::text("hi"));
 /// assert!(matches!(&*r, Value::Str(s) if &**s == "hi"));
+/// assert_eq!(*Region::new(Id::build(7)), Id::new(7));
 /// ```
 ///
 /// The names `project`, `self`, `super` and `crate` get a trailing underscore, as in `project_` for
