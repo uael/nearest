@@ -29,12 +29,13 @@ bytes of a region the same on every machine.
   the version that `nearest` uses.
 - `trait Flat: puns::Pun + Sized + 'static`: `type Edit<'e, S: Storage + 'e>: ?Sized + Handle<'e,
   Self::Value, S>`, `type Value: Flat` (what its handle writes and a constructor takes for a field:
-  `Self`, the pointee's for `Near<T>`), `type Ref<'a, 'e: 'a, S: Storage + 'e>` (what getters
-  give: `&'a mut Edit<'e, Self, S>`, a `Plain` for plain data); the rest is hidden.
+  `Self`, the pointee's for `Near<T>`), `type Ref<'a, 'e: 'a, S: Storage + 'e>: Handle<'e,
+  Self::Value, S>` (what getters give: `&'a mut Edit<'e, Self, S>`, a `Plain` for plain data); the
+  rest is hidden.
   `trait Emit<T>`: all hidden; "can be written as a `T`". `type Edit<'e, T, S = Buf<Global>> =
   <T as Flat>::Edit<'e, S>`: the handle of a place holding a `T`.
-- `Near<T, O: Offset = i32>`: builders `new`, `from_iter`; pinned view `as_pin_mut`,
-  `iter_pin_mut`.
+- `Near<T, O: Offset = i32>`: `const` builders `new`, `from_iter`; pinned view `as_pin_mut`
+  (`const`), `iter_pin_mut`.
 - `unsafe trait Offset`: the integer of a `Near`, implemented for `i16`, `i32`, `i64`, for
   `puns::num::{i16le, i32le, i64le, i16be, i32be, i64be}`, and open to the user's: `type
   NonZero` (a `puns::Pun` type), `LIMIT` (defaulted from the size), `from_isize`, `to_isize`;
@@ -51,8 +52,8 @@ bytes of a region the same on every machine.
   `&mut [MaybeUninit<Word>]`.
 - `Word`: eight bytes aligned to 8, without padding, the element of an array or a slice storage.
 - `trait Handle<'e, T: Flat, S: Storage + 'e = Buf<Global>>`: `set`, `replace`, `update`,
-  implemented by every handle (each also has them as its own methods): the bound of `Flat::Edit`,
-  for code generic over the stored type.
+  implemented by every handle (each also has them as its own methods) and by a `&mut` to one: the
+  bound of `Flat::Edit` and `Flat::Ref`, for code generic over the stored type.
 - `Place<'e, T, S>`: the handle of a `T` that is plain data, a list, a string or an optional
   pointer, in a region of storage `S` (`Buf<Global>` by default, with `alloc`): `set`, `replace`,
   `update`, `pin`; for a `Near<[T], O>` also `push`, `insert`, `remove`, `swap`, `truncate`,

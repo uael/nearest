@@ -224,7 +224,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
       quote! {
         #[doc = #doc]
         #lint
-        #vis fn #fname(#(#params: #ptys),*) -> impl ::nearest::Emit<Self> {
+        #vis const fn #fname(#(#params: #ptys),*) -> impl ::nearest::Emit<Self> {
           #check
           #body
         }
@@ -599,7 +599,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
   let (pin_decl, project) = pinned.map_or((None, None), |(decl, body)| {
     let project = quote! {
       /// The fields of a pinned value, pinned, all at once.
-      #vis fn project<#lt>(self: #pin<&#lt mut Self>) -> #pin_name #p_ty {
+      #vis const fn project<#lt>(self: #pin<&#lt mut Self>) -> #pin_name #p_ty {
         // Fields of a pinned value are pinned, and nothing moves out of them.
         unsafe { #body }
       }

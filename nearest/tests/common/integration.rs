@@ -926,6 +926,24 @@ fn generic_code_writes_through_a_getter() {
   assert!(optional.items.iter().all(Option::is_none));
 }
 
+/// A builder is a constant, and a `const fn` projects a pinned value.
+#[test]
+fn builders_and_projections_are_const() {
+  #[flat]
+  struct Entry {
+    id: u32,
+    name: Near<str>,
+    next: Option<Near<Entry>>,
+  }
+  const fn id(entry: std::pin::Pin<&mut Entry>) -> std::pin::Pin<&mut u32> {
+    entry.project().id
+  }
+  let mut r = region(const { Entry::new(1, "one", Near::new(Entry::new(2, "two", None))) });
+  id(r.edit().pin()).set(3);
+  let next = r.next.as_ref().unwrap();
+  assert_eq!((r.id, &*r.name, next.id, &*next.name), (3, "one", 2, "two"));
+}
+
 #[test]
 fn set_and_replace() {
   let mut f = func();
