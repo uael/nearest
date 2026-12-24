@@ -1125,7 +1125,7 @@ macro_rules! tuples {
       unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
         let ($($x,)*) = self;
         let list = &mut List::<O>::new::<T, _>(sink, 0 $(+ { let _ = &$x; 1 })*);
-        // SAFETY: a new block, filled by `push`.
+        // SAFETY: a new block with room for each element, which are written in order.
         unsafe {
           $(
             $x.emit(sink, list.elem::<T>(list.len));
