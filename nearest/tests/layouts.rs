@@ -3,6 +3,8 @@
 //! optional pointers, generic types, the alignment of the elements of a list, and the rules of
 //! `#[pun(..)]`, checked at load.
 
+use std::{marker::PhantomData, num::NonZero};
+
 use nearest::{
   Flat, Near, Region, flat,
   puns::{
@@ -450,4 +452,43 @@ mod shadowed_primitives {
     let r = Region::<Near<[Cell]>>::new((Cell::one(true), Cell::two(false, true), Cell::Empty));
     assert_eq!(r[..], [Cell::One(true), Cell::Two(false, true), Cell::Empty]);
   }
+}
+
+// -------------------------------------------------------------------------------------------------
+// The types of the fields
+
+/// The same tokens can name another type where they stand again: here by a name that `#[flat]` gives
+/// to an item too, which a macro takes from `Self`. A field is moved as what it is in the type, a
+/// pointer that is re-aimed.
+#[test]
+fn a_field_is_moved_as_the_type_that_it_has() {
+  type Number = NonZero<u32>;
+  trait Pick {
+    type Out;
+  }
+  #[expect(dead_code, reason = "only its type is used")]
+  struct __NearestFields<'x>(PhantomData<&'x ()>, [u8]);
+  impl Pick for __NearestFields<'_> {
+    type Out = Near<Number>;
+  }
+  impl<T> Pick for T {
+    type Out = Number;
+  }
+  macro_rules! ty {
+    (Self) => { <__NearestFields<'static> as Pick>::Out };
+    (Link) => { Near<Number> };
+  }
+  #[flat]
+  struct Link {
+    to: ty!(Self),
+  }
+
+  let number = |n| Number::new(n).unwrap();
+  let mut r = Region::new(Link::new(number(5)));
+  let mut old = None;
+  r.edit().update(|link| {
+    old = Some(Region::new(link));
+    Link::new(number(6))
+  });
+  assert_eq!((*r.to, *old.unwrap().to), (number(6), number(5)));
 }

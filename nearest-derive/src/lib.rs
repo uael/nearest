@@ -4,7 +4,7 @@
 use std::mem;
 
 use proc_macro2::{Group, Ident, Literal, Span, TokenStream, TokenTree};
-use quote::{ToTokens, format_ident, quote};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::{
   Attribute, Data, DeriveInput, Error, Field, Fields, GenericArgument, GenericParam, Lifetime,
   LitStr, Member, PathArguments, Type, ext::IdentExt, meta::ParseNestedMeta, parse::Parser,
@@ -116,16 +116,39 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
     }
     _ => quote!(#np::fits::<#self_ty>();),
   };
-  // A closure that makes an `X` from its fields, which nothing calls. It compiles only where the
-  // types of the fields, as that place reads them, are those of the type that the compiler has: a
-  // name in them can mean something else there, such as an item that this macro writes or a type
-  // parameter of an impl, and another attribute can change the type after this one. No stored type
-  // coerces to another. So each scope that reads or writes a field by the type that is written for
-  // it holds one. It also tells the dead-code lint that a variant is built.
-  let made = |path: &TokenStream, fields: &Fields| {
+  // The type of each field is written once, in an `impl Field<N> for X` beside the type, where it
+  // means what it means in the type, and `unsafe` code names it by that impl alone (`typed`). Written
+  // again it could mean another type: a name that this macro gives to an item too, or a macro whose
+  // second answer differs. `N` counts the fields of all variants.
+  let variants: Vec<&Fields> = match &input.data {
+    Data::Struct(s) => vec![&s.fields],
+    Data::Enum(e) => e.variants.iter().map(|v| &v.fields).collect(),
+    Data::Union(_) => vec![],
+  };
+  let mut homes = vec![];
+  let typed: Vec<Vec<_>> = (variants.iter())
+    .map(|fields| {
+      let home = |f: &Field| {
+        let (n, ty) = (homes.len(), &f.ty);
+        homes.push(quote! {
+          #[doc(hidden)]
+          impl #impl_g #np::Field<#n> for #self_ty #where_c { type Type = #ty; }
+        });
+        // An error about it points at the field.
+        let span = ty.span().resolved_at(Span::call_site());
+        quote_spanned!(span=> <#self_ty as #np::Field<#n>>::Type)
+      };
+      fields.iter().map(home).collect()
+    })
+    .collect();
+  // A closure that makes the variant `i` from its fields, which nothing calls. It compiles only if
+  // their homes are the types of the fields of the type that the compiler has, which an attribute
+  // after this one can change: no stored type coerces to another. It also tells the dead-code lint
+  // that a variant is built.
+  let made = |path: &TokenStream, i: usize| {
+    let (fields, tys) = (variants[i], &typed[i]);
     let binds = (0..fields.len()).map(|k| format_ident!("f{k}", span = Span::mixed_site()));
     let binds: Vec<_> = binds.collect();
-    let tys = fields.iter().map(|f| unself(f.ty.to_token_stream(), &self_ty));
     let members = fields.members();
     quote!(let _ = |#(#binds: #tys),*| -> #self_ty { #path { #(#members: #binds),* } };)
   };
@@ -169,23 +192,21 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
   // of `self` to `binds`.
   let builder = |name: &Ident,
                  gs: &[Ident],
-                 (path, fields): (&TokenStream, &Fields),
+                 (fields, homes): (&Fields, &[TokenStream]),
                  into: &[bool],
                  (destructure, binds): (TokenStream, &[Ident]),
                  tag: TokenStream,
                  offs: &[TokenStream]| {
     let mut init_g = generics.clone();
-    let (mut vals, mut tys) = (vec![], vec![]);
+    let mut vals = vec![];
     for ((f, g), (into, b)) in fields.iter().zip(gs).zip(into.iter().zip(binds)) {
       // Outside the impl of `X`, `Self` in a field type is spelled out.
       let (bound, val) = param(f, *into, b);
       let bound = unself(bound, &self_ty);
       init_g.params.push(parse_quote!(#g: #bound));
       vals.push(unself(val, &self_ty));
-      tys.push(unself(f.ty.to_token_stream(), &self_ty));
     }
     let (i_impl, _, i_where) = init_g.split_for_impl();
-    let same = made(path, fields);
     quote! {
       // SAFETY: the tag, then every field at its offset.
       unsafe impl #i_impl ::nearest::Emit<#self_ty> for #name<#(#gs),*> #i_where {
@@ -195,12 +216,11 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
           #at: #usize_,
         ) {
           #check
-          #same
           let #destructure = self;
           // SAFETY: the caller allocated `at` for an `X`; each field is written at its offset.
           unsafe {
             #tag
-            #(::nearest::Emit::<#tys>::emit(#vals, #sink, #at + #offs);)*
+            #(::nearest::Emit::<#homes>::emit(#vals, #sink, #at + #offs);)*
           }
         }
       }
@@ -233,27 +253,28 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
       }
     };
   // A method of a handle whose `.0` is the `Place` of the value, returning a field's handle.
-  let field_method = |f: &Field, i: usize, fvis: TokenStream, off: &TokenStream| {
-    let mname = match &f.ident {
-      // The handle's own methods keep their names.
-      Some(id) if ["set", "replace", "pin", "update"].iter().any(|m| id == m) => {
-        format_ident!("{id}_")
+  let field_method =
+    |f: &Field, i: usize, fvis: TokenStream, (ty, off): (&TokenStream, &TokenStream)| {
+      let mname = match &f.ident {
+        // The handle's own methods keep their names.
+        Some(id) if ["set", "replace", "pin", "update"].iter().any(|m| id == m) => {
+          format_ident!("{id}_")
+        }
+        Some(id) => id.clone(),
+        None => format_ident!("_{i}"),
+      };
+      let fty = unself(f.ty.to_token_stream(), &self_ty);
+      let label = f.ident.as_ref().map_or_else(|| i.to_string(), Ident::to_string);
+      let doc = format!("The handle of `{label}`.");
+      quote! {
+        #[doc = #doc]
+        #fvis fn #mname(&mut self) -> <#fty as ::nearest::Flat>::Ref<'_, #e, #st> {
+          <#ty as ::nearest::Flat>::reference(unsafe {
+            ::nearest::Place::field::<#ty>(&mut self.0, #off)
+          })
+        }
       }
-      Some(id) => id.clone(),
-      None => format_ident!("_{i}"),
     };
-    let fty = unself(f.ty.to_token_stream(), &self_ty);
-    let label = f.ident.as_ref().map_or_else(|| i.to_string(), Ident::to_string);
-    let doc = format!("The handle of `{label}`.");
-    quote! {
-      #[doc = #doc]
-      #fvis fn #mname(&mut self) -> <#fty as ::nearest::Flat>::Ref<'_, #e, #st> {
-        <#fty as ::nearest::Flat>::reference(unsafe {
-          ::nearest::Place::field::<#fty>(&mut self.0, #off)
-        })
-      }
-    }
-  };
 
   // What differs between structs and enums.
   // `XInit`: the fields of a struct as builders, named, in any order; written as `X::new` writes
@@ -267,15 +288,8 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
     let offs: Vec<_> =
       members.iter().map(|m| quote!(::core::mem::offset_of!(#self_ty, #m))).collect();
     let destructure = quote!(Self { #(#members: #binds),* });
-    let emit = builder(
-      &init_name,
-      &gs,
-      (&quote!(#name), fields),
-      into,
-      (destructure, &binds),
-      quote!(),
-      &offs,
-    );
+    let emit =
+      builder(&init_name, &gs, (fields, &typed[0]), into, (destructure, &binds), quote!(), &offs);
     let doc = format!(
       "The fields of a `{name}`, as builders, by name and in any order: written as \
        `{name}::new` writes them."
@@ -298,13 +312,13 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
   // The declaration of `XPin` and the body of `project`, and every field type of the type.
   let (mut pinned, mut field_tys) = (None, vec![]);
   // The value made from its fields, one closure per variant with fields (`made`), and the bodies of
-  // `store` and `shift`.
+  // `store` and `shift`. The closures stand in a safe function.
   let (same, store, shift) = match &input.data {
     Data::Union(u) => {
       return Err(Error::new(u.union_token.span, "`#[flat]` does not support unions"));
     }
     Data::Struct(s) => {
-      let tys: Vec<_> = s.fields.iter().map(|f| f.ty.to_token_stream()).collect();
+      let tys = &typed[0];
       let members: Vec<Member> = s.fields.members().collect();
       if !s.fields.is_empty() {
         let doc = format!("Builds a `{name}` from its fields, in declaration order.");
@@ -314,7 +328,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
       }
       for (i, (f, m)) in s.fields.iter().zip(&members).enumerate() {
         let off = quote!(::core::mem::offset_of!(#self_ty, #m));
-        methods.push(field_method(f, i, f.vis.to_token_stream(), &off));
+        methods.push(field_method(f, i, f.vis.to_token_stream(), (&tys[i], &off)));
       }
       if !s.fields.is_empty() {
         let binds: Vec<_> =
@@ -338,11 +352,16 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
           },
         ));
       }
-      field_tys.extend(tys.iter().map(|ty| unself(ty.clone(), &self_ty)));
+      field_tys.extend(tys.iter().cloned());
       let offs: Vec<_> =
         members.iter().map(|m| quote!(::core::mem::offset_of!(Self, #m))).collect();
       (
-        made(&quote!(#name), &s.fields),
+        {
+          // An attribute can also turn the struct into a union, of which safe code writes one field
+          // and this macro reads another. Outside `unsafe`, no field of a union is borrowed.
+          let made = made(&quote!(#name), 0);
+          quote!(#made let _ = |x: &#self_ty| { #(let _ = &x.#members;)* };)
+        },
         quote!(#(::nearest::Flat::store(&self.#members, #sink, #at + #offs);)*),
         quote!(#(<#tys as ::nearest::Flat>::shift(#base, #at + #offs, #d);)*),
       )
@@ -410,8 +429,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
           view_arms.push(view_arm);
           continue;
         }
-        let tys: Vec<_> =
-          v.fields.iter().map(|f| unself(f.ty.to_token_stream(), &self_ty)).collect();
+        let tys = &typed[i];
         field_tys.extend(tys.iter().cloned());
         let offs: Vec<_> = (0..v.fields.len())
           .map(|k| quote!(const { #np::variant_offset::<#self_ty>(#i, #k) }))
@@ -442,21 +460,15 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         let gs: Vec<Ident> = (0..v.fields.len()).map(|k| format_ident!("__F{k}")).collect();
         builders.push(quote!(struct #bname<#(#gs),*>(#(#gs),*);));
         let destructure = quote!(Self(#(#binds),*));
-        let emit = builder(
-          &bname,
-          &gs,
-          (&path, &v.fields),
-          &into[i],
-          (destructure, &binds),
-          tag_emit,
-          &offs,
-        );
+        let emit =
+          builder(&bname, &gs, (&v.fields, tys), &into[i], (destructure, &binds), tag_emit, &offs);
         // A user cannot name the builder, so a compiler error does not suggest it.
         builders.push(quote!(#[diagnostic::do_not_recommend] #emit));
         ctors.push(ctor(cname, doc, &v.fields, &into[i], (&bname, false)));
-        same.push(made(&path, &v.fields));
+        same.push(made(&path, i));
         if let ([ty], [off]) = (&tys[..], &offs[..]) {
-          views.push(quote!(#[doc = #vdoc] #vname(<#ty as ::nearest::Flat>::Ref<#lt, #e, #st>)));
+          let fty = unself(v.fields.iter().map(|f| &f.ty).next().to_token_stream(), &self_ty);
+          views.push(quote!(#[doc = #vdoc] #vname(<#fty as ::nearest::Flat>::Ref<#lt, #e, #st>)));
           view_arms.push(quote! {
             #view_arm(<#ty as ::nearest::Flat>::reference(unsafe {
               ::nearest::Place::field::<#ty>(&mut self.0, #off)
@@ -468,8 +480,8 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         // a `Place` of a type that is not `Flat`: even code that can reach its field gets no `set`
         // or `replace` that could change the variant under the handle.
         let payload = format_ident!("__NearestEdit{}", vname);
-        let fmethods = (v.fields.iter().zip(&offs).enumerate())
-          .map(|(k, (f, off))| field_method(f, k, vis.to_token_stream(), off));
+        let fmethods = (v.fields.iter().zip(tys.iter().zip(&offs)).enumerate())
+          .map(|(k, (f, at))| field_method(f, k, vis.to_token_stream(), at));
         let pdoc = format!("The fields of `{name}::{vname}`.");
         extra.push(quote! {
           #[doc = #pdoc]
@@ -615,6 +627,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
     #view
     #pin_decl
     #init
+    #(#homes)*
     const _: () = {
       #unpin
       #(#builders)*
@@ -644,7 +657,6 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
           unsafe { #store }
         }
         unsafe fn shift(#base: *mut #u8_, #at: #usize_, #d: #isize_) {
-          #same
           unsafe { #shift }
         }
       }

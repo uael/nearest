@@ -12,6 +12,8 @@ allow = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# A crate of this workspace that the tests use has no version on crates.io.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

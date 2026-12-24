@@ -84,6 +84,8 @@ error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and 
 error[E0277]: the trait bound `String: Flat` is not satisfied
  --> tests/compile-fail/flat_non_flat_field.rs:5:18
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct S { name: String }
   |                  ^^^^^^ the trait `Flat` is not implemented for `String`
   |
@@ -97,10 +99,13 @@ error[E0277]: the trait bound `String: Flat` is not satisfied
             bool
             char
           and $N others
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and its valid values
  --> tests/compile-fail/flat_non_flat_field.rs:5:18
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct S { name: String }
   |                  ^^^^^^ not a `Pun` type
   |
@@ -124,7 +129,7 @@ note: required by a bound in `nearest::Flat::REACH`
   |                        ^^^ required by this bound in `Flat::REACH`
 ...
   |   const REACH: u64 = u64::MAX;
-  |
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and its valid values
  --> tests/compile-fail/flat_non_flat_field.rs:4:1
@@ -157,6 +162,8 @@ note: required by a bound in `nearest::Flat::store`
 error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and its valid values
  --> tests/compile-fail/flat_non_flat_field.rs:5:18
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct S { name: String }
   |                  ^^^^^^ not a `Pun` type
   |
@@ -180,11 +187,13 @@ note: required by a bound in `nearest::Flat::shift`
   |                        ^^^ required by this bound in `Flat::shift`
 ...
   |   unsafe fn shift(base: *mut u8, at: usize, d: isize);
-  |
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and its valid values
  --> tests/compile-fail/flat_non_flat_field.rs:5:18
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct S { name: String }
   |                  ^^^^^^ not a `Pun` type
   |
@@ -208,11 +217,13 @@ note: required by a bound in `nearest::Flat::reference`
   |                        ^^^ required by this bound in `Flat::reference`
 ...
   |   fn reference<'a, 'e: 'a, S: Storage + 'e>(
-  |
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `String: Flat` is not satisfied
  --> tests/compile-fail/flat_non_flat_field.rs:5:18
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct S { name: String }
   |                  ^^^^^^ the trait `Flat` is not implemented for `String`
   |
@@ -233,3 +244,4 @@ note: required by a bound in `Place::<'e, T, S>::field`
 ...
   |   pub unsafe fn field<U: Flat>(this: &mut Self, off: usize) -> &mut U::Edit<'e, S> {
   |                          ^^^^ required by this bound in `Place::<'e, T, S>::field`
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)

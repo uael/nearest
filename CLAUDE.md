@@ -74,6 +74,7 @@ what is left out and why): read it before changing the library, and keep it, the
 
 - **`nearest/`** — the library (`#![no_std]`; default feature `alloc`, opt-in `serde`)
 - **`nearest-derive/`** — the `#[flat]` attribute, re-exported as `nearest::flat`
+- **`test-macros/`** — an attribute for the tests, which puts another item in place of a type
 - **`xtask/`** — dev automation (fmt, lint)
 
 ## Releasing
@@ -82,7 +83,7 @@ Releases are automated with [release-plz](https://release-plz.dev/). On every pu
 
 - Config: `release-plz.toml`
 - Workflow: `.github/workflows/release-plz.yml`
-- Only `nearest` and `nearest-derive` are published; `xtask` is excluded
+- Only `nearest` and `nearest-derive` are published; `test-macros` and `xtask` are excluded
 - `nearest` owns the changelog and git tags (`v{{ version }}`); `nearest-derive` has no changelog or tags of its own
 - Both crates are released under the same version (`version_group` in `release-plz.toml`): the higher of their next versions
 

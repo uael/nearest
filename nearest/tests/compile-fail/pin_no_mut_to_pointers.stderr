@@ -14,14 +14,10 @@ note: required because it appears within the type `Near<Expr>`
    | pub struct Near<T: ?Sized, O: Offset = i32> {
    |            ^^^^
 note: required because it appears within the type `__NearestFields<'_>`
-  --> tests/compile-fail/pin_no_mut_to_pointers.rs:7:27
+  --> tests/compile-fail/pin_no_mut_to_pointers.rs:6:1
    |
  6 | #[flat]
- 7 | enum Expr { Lit(i64), Neg(Near<Expr>), Add(Near<Expr>, Near<Expr>) }
-   |                           ^^^^^^^^^^       ^^^^^^^^^^  ^^^^^^^^^^ required by this field
-   |                           |                |
-   |                           |                required by this field
-   |                           required by this field
+   | ^^^^^^^
 note: required for `Expr` to implement `Unpin`
   --> tests/compile-fail/pin_no_mut_to_pointers.rs:6:1
    |

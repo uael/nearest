@@ -535,11 +535,18 @@ definition).
 - The attribute sees a type as it is written, and a `cfg` or an attribute below it may change the
   type afterwards. So what `unsafe` code needs of it comes from the type as compiled: the offsets
   (`offset_of!`, `variant_offset`), the tags (`numbered`, or without fields a cast of the variant),
-  the types of the fields. Each scope that reads or writes a field by the type written for it (a
-  builder, `shift`, the handles) holds a closure per variant that makes the value from fields of
-  those types, and that nothing calls: it compiles only if they are the types of the compiled
-  fields, whatever a name means in that scope, such as one that the user and the macro both gave to
-  a type. `project` pins each field before it builds `XPin`, so that none goes through a `DerefMut`.
+  the types of the fields.
+- The type of each field is written once for `unsafe` code, in an `impl Field<N> for X` beside `X`,
+  where a name, `Self` or a macro in it means what it means in `X`; the code that reads, moves or
+  edits a field names it by that impl. Written again inside the generated code, it could be another
+  type (`a_field_is_moved_as_the_type_that_it_has`). A closure per variant, which nothing calls,
+  makes the value from fields of these types: it compiles only if they are the types of the compiled
+  fields. Another one borrows each field of a struct, which a union refuses outside `unsafe`: so
+  they stand in a safe function, since the body of an `unsafe fn`, with the closures in it, is
+  inside. The signatures write the type again, and the compiler compares it with what the code
+  gives. `project` pins each field before it builds `XPin`, so that none goes through a `DerefMut`.
+  What an attribute can change is tested with `test-macros`, whose attribute puts any item in place
+  of the type (`tests/compile-fail/flat_becomes_*.rs`).
 - Generated code calls each method by its path, never on a value: a trait of the user, in scope
   there, can give every type a `&self` method of that name, which such a call takes before the
   `&mut self` one of the handle.

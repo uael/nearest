@@ -1,0 +1,39 @@
+error[E0080]: reading memory at alloc27[0x0..0x10], but memory is uninitialized at [0x1..0x2], and this operation requires initialized memory
+ --> tests/compile-fail/flat_becomes_wider_tag.rs:5:1
+  |
+5 | #[flat]
+  | ^^^^^^^ evaluation of `<Side as nearest::puns::Scalar>::SPEC::{constant#1}` failed inside this call
+  |
+  = note: the raw bytes of the constant (size: 16, align: 16) {
+                 00 __ 00 00 00 00 00 00 00 00 00 00 00 00 00 00 │ .░..............
+             }
+note: inside `Spec::bits_of::<Side>`
+ --> $CARGO/puns-$VERSION/src/layout.rs
+  |
+  |     unsafe { bits_of(value) }
+  |              ^^^^^^^^^^^^^^
+note: inside `nearest::puns::layout::bits_of::<Side>`
+ --> $CARGO/puns-$VERSION/src/layout.rs
+  |
+  |   unsafe { load((&raw const value).cast(), size_of::<T>(), Endian::NATIVE) }
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: inside `layout::load`
+ --> $CARGO/puns-$VERSION/src/layout.rs
+  |
+  |         u128::from_le_bytes(buf)
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^
+note: inside `core::num::<impl u128>::from_le_bytes`
+ --> $RUST/core/src/num/uint_macros.rs
+ --> $RUST/core/src/num/mod.rs
+ ::: $RUST/core/src/num/mod.rs
+  |
+  = note: in this macro invocation
+  = note: this error originates in the attribute macro `flat` which comes from the expansion of the macro `uint_impl` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> tests/compile-fail/flat_becomes_wider_tag.rs:5:1
+  |
+5 | #[flat]
+  | ^^^^^^^
+  |
+  = note: this note originates in the derive macro `::nearest::puns::Pun` (in Nightly builds, run with -Z macro-backtrace for more info)

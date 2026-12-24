@@ -1,0 +1,37 @@
+error[E0080]: evaluation panicked: a discriminant has another value where the derive declares it
+ --> tests/compile-fail/flat_becomes_another_order.rs:5:1
+  |
+5 | #[flat]
+  | ^^^^^^^ evaluation of `<Value as _::__PunShapes>::TAGS` failed inside this call
+  |
+note: inside `nearest::puns::layout::Variant::declared_tags::<Value, __PunTag, 2>`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: the failure occurred here
+  |
+ ::: $CARGO/puns-$VERSION/src/layout.rs
+  |
+  |           assert!(tag == bits[i], "a discriminant has another value where the derive declares it");
+  |           ---------------------------------------------------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> tests/compile-fail/flat_becomes_another_order.rs:5:1
+  |
+5 | #[flat]
+  | ^^^^^^^
+  |
+  = note: this note originates in the derive macro `::nearest::puns::Pun` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+note: erroneous constant encountered
+ --> src/flat.rs
+  |
+  |   T::LAYOUT.variant_field(variant, field).offset()
+  |   ^^^^^^^^^
+
+note: erroneous constant encountered
+ --> tests/compile-fail/flat_becomes_another_order.rs:5:1
+  |
+5 | #[flat]
+  | ^^^^^^^
+  |
+  = note: this note originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)

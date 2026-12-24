@@ -37,8 +37,10 @@ note: required for `SInit<impl ::nearest::Emit<<Option<Near<[u32]>> as ::nearest
 error[E0277]: the trait bound `[u32]: Flat` is not satisfied
  --> tests/compile-fail/flat_option_list.rs:5:19
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct S { maybe: Option<Near<[u32]>> }
-  |                   ^^^^^^^^^^^^^^^^^^^ the trait `Flat` is not implemented for `[u32]`
+  |                   ^^^^^^ the trait `Flat` is not implemented for `[u32]`
   |
 help: the trait `Flat` is implemented for `[T; N]`
  --> src/flat.rs
@@ -53,13 +55,15 @@ note: required by a bound in `nearest::Emit::emit`
   |                          ^^^^ required by this bound in `Emit::emit`
 ...
   |   unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize);
-  |
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `[u32]: Flat` is not satisfied
  --> tests/compile-fail/flat_option_list.rs:5:19
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct S { maybe: Option<Near<[u32]>> }
-  |                   ^^^^^^^^^^^^^^^^^^^ the trait `Flat` is not implemented for `[u32]`
+  |                   ^^^^^^ the trait `Flat` is not implemented for `[u32]`
   |
 help: the trait `Flat` is implemented for `[T; N]`
  --> src/flat.rs
@@ -67,12 +71,15 @@ help: the trait `Flat` is implemented for `[T; N]`
   | unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: required for `Option<Near<[u32]>>` to implement `Flat`
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `[u32]: Flat` is not satisfied
  --> tests/compile-fail/flat_option_list.rs:5:19
   |
+4 | #[flat]
+  | ------- in this attribute macro expansion
 5 | struct S { maybe: Option<Near<[u32]>> }
-  |                   ^^^^^^^^^^^^^^^^^^^ the trait `Flat` is not implemented for `[u32]`
+  |                   ^^^^^^ the trait `Flat` is not implemented for `[u32]`
   |
 help: the trait `Flat` is implemented for `[T; N]`
  --> src/flat.rs
@@ -87,3 +94,4 @@ note: required by a bound in `Place::<'e, T, S>::field`
 ...
   |   pub unsafe fn field<U: Flat>(this: &mut Self, off: usize) -> &mut U::Edit<'e, S> {
   |                          ^^^^ required by this bound in `Place::<'e, T, S>::field`
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
