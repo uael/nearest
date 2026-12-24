@@ -189,9 +189,11 @@ variant at its end keeps them all, as long as its size stays the same ([`view`][
   what can be stored, what can be written as a `T`, and what every handle does.
 - The feature `serde` makes a region `Serialize` and `Deserialize`, as its bytes.
 
-The repository has three longer [examples]: [`expr.rs`][expr] simplifies expressions,
-[`passes.rs`][passes] folds constants and removes dead code in a small compiler, and [`ir.rs`][ir]
-loads the code of a small language from a file and runs it in place.
+The repository has five longer [examples]: [`expr.rs`][expr] simplifies expressions,
+[`passes.rs`][passes] folds constants and removes dead code in a small compiler,
+[`inline.rs`][inline] puts the body of a function in place of a call to it, in a graph of blocks,
+[`ir.rs`][ir] loads the code of a small language from a file and runs it in place, and
+[`gatt.rs`][gatt] keeps the attributes of a Bluetooth device in an array, without a heap.
 
 ## When to use `nearest`
 
@@ -241,7 +243,9 @@ additional terms or conditions.
 [examples]: https://github.com/uael/nearest/tree/main/nearest/examples
 [expr]: https://github.com/uael/nearest/blob/main/nearest/examples/expr.rs
 [passes]: https://github.com/uael/nearest/blob/main/nearest/examples/passes.rs
+[inline]: https://github.com/uael/nearest/blob/main/nearest/examples/inline.rs
 [ir]: https://github.com/uael/nearest/blob/main/nearest/examples/ir.rs
+[gatt]: https://github.com/uael/nearest/blob/main/nearest/examples/gatt.rs
 [spec]: https://github.com/uael/nearest/blob/main/nearest/CLAUDE.md
 [issues]: https://github.com/uael/nearest/issues
 [apache]: https://github.com/uael/nearest/blob/main/LICENSE-APACHE

@@ -31,6 +31,32 @@ use crate::{
 /// no constructor, and is neither `Clone` nor `Copy`. It is not `Unpin` either, so a pinned value
 /// keeps its pointers.
 ///
+/// # Size
+///
+/// What a pointer leads to stands at the next position that is aligned for it, and takes:
+///
+/// | Behind a | Its bytes | Aligned for |
+/// |---|---|---|
+/// | `Near<T, O>` | a `T` | `T` |
+/// | `Near<[T], O>` | two `O`, which are its capacity and its length, then its elements | `O` and, from the elements on, `T` |
+/// | `Near<str, O>` | an `O`, which is its length, then its text | `O` |
+///
+/// A list has room for the elements that it is built from, or for as many as the iterator promised
+/// (see [`from_iter`](Near::from_iter)). A `push` to a full list moves it to new bytes, with room
+/// for twice as many elements and at least 4. A loaded list is full. What moves or is replaced
+/// leaves its bytes behind, so a region in an array, which does not grow, needs room for them too.
+/// [`Region::byte_len`](crate::Region::byte_len) counts all of them.
+///
+/// ```
+/// use nearest::{Near, Region};
+///
+/// let mut r = Region::<Near<[u8], i16>>::new([1, 2, 3]);
+/// assert_eq!(r.byte_len(), 2 + 2 * 2 + 3);
+/// // The list moves to the next multiple of 2, with room for 6.
+/// r.edit().push(4);
+/// assert_eq!(r.byte_len(), 10 + 2 * 2 + 6);
+/// ```
+///
 /// # Examples
 ///
 /// ```
