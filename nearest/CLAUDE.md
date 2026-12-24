@@ -453,8 +453,9 @@ fn count<'a, 'e>(e: &'a mut Edit<'e, Block>) -> Plain<'a, 'e, u32> { e.count() }
 fn pop<'e>(list: &mut Edit<'e, Near<[Inst]>>) -> Old<'e, Inst> { list.remove(0) }
 ```
 
-Every handle has `set`, `replace`, `update` and `pin`, and derefs to its value (`[T]` and `str` for
-a list and a string), mutably for data without pointers (`T: Copy`). Beside them:
+Every handle has `set`, `replace`, `update` and `pin` (a `Plain` after its `edit`), and derefs to
+its value (`[T]` and `str` for a list and a string), mutably for data without pointers (`T: Copy`).
+Beside them:
 
 - plain `T` (numbers, `bool`, `char`, `NonZero`, `puns::num`, arrays of them): `Place<'e, T>`,
   given as `Plain`;
@@ -625,9 +626,9 @@ another count, the list keeps its real capacity (or grows) and the region holds 
 One handle is usable at a time (I3). Where an edit only reads, writes plain data or assigns
 values without pointers, several places are borrowed together through `Pin`:
 
-- `pin(&mut self) -> Pin<&mut X>` (`Place::pin`, on every handle) borrows the handle, so
-  nothing grows the buffer while a pin, which holds an address, lives. Nothing is pushed, built
-  or moved through a pin.
+- `pin(&mut self) -> Pin<&mut X>` (`Place::pin`, on every `Edit`) borrows the handle, so nothing
+  grows the buffer while a pin, which holds an address, lives. Nothing is pushed, built or moved
+  through a pin.
 - `X::project(self: Pin<&mut X>) -> XPin<'_>`: a struct with the fields of `X`, or an enum with
   its variants, each field `Pin<&'a mut Field>`. `Near::as_pin_mut` pins a pointee,
   `Near::<[T]>::iter_pin_mut` the elements; `core` has

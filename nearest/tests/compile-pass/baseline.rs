@@ -25,6 +25,26 @@ fn first<'a, 'e>(e: &'a mut Edit<'e, Expr>) -> &'a mut Edit<'e, Expr> {
   e
 }
 
+/// The hidden functions of a handle hide no method of what the handle reads as.
+mod hidden_functions {
+  use nearest::{Edit, Handle, Near};
+
+  trait Text {
+    fn field(&self) -> usize;
+    fn place(&self) -> usize;
+  }
+
+  impl Text for str {
+    fn field(&self) -> usize { 1 }
+    fn place(&self) -> usize { 2 }
+  }
+
+  pub fn read(h: &mut Edit<Near<str>>) -> (usize, usize) {
+    Handle::set(h, "written");
+    (h.field(), h.place())
+  }
+}
+
 fn main() {
   let mut r = Region::new(Expr::neg(Expr::Lit(1)));
   let e = r.edit();

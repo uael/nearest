@@ -674,9 +674,9 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         #(#methods)*
       }
       impl #h_impl ::nearest::Handle<#e, #self_ty, #st> for #handle #h_ty #h_where {
-        fn place(&mut self) -> &mut ::nearest::Place<#e, #self_ty, #st> {
+        fn place(this: &mut Self) -> &mut ::nearest::Place<#e, #self_ty, #st> {
           #same
-          &mut self.0
+          &mut this.0
         }
       }
       impl #h_impl ::core::ops::Deref for #handle #h_ty #h_where {

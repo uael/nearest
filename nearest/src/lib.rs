@@ -133,9 +133,10 @@
 //!
 //! # Several fields at once
 //!
-//! One handle is usable at a time, because any handle may grow the buffer. `pin()` on a
-//! handle gives a `Pin<&mut T>` in which several places are borrowed together, for reading, writing plain data and assigning values without pointers; nothing
-//! is pushed, built or moved through it. `project()` returns the fields, pinned;
+//! One handle is usable at a time, because any handle may grow the buffer. `pin()` on a `&mut
+//! Edit<T>` gives a `Pin<&mut T>` in which several places are borrowed together, for reading,
+//! writing plain data and assigning values without pointers; nothing is pushed, built or moved
+//! through it. `project()` returns the fields, pinned;
 //! [`Near::as_pin_mut`] goes to the pointee of a pointer and `iter_pin_mut` to the elements of a
 //! list.
 //!
@@ -410,12 +411,11 @@ pub use near::{Near, Offset};
 /// generates:
 ///
 /// - constructors whose parameters take anything that can be written as the field's type
-///   ([`Emit`]): `new` for structs with fields, and one function per non-unit enum variant
-///   named after it in snake case (`project_` for a variant called `Project`), or as
-///   `#[flat(rename = "name")]` on the variant says. A parameter
-///   for a field of type `Near<X>` takes a builder of `X` and allocates the pointee (a list or
-///   string builder if `X` is a slice or `str`); one for a field of plain data marked
-///   `#[flat(into)]` takes `impl Into<FieldType>`;
+///   ([`Emit`]): `new` for structs with fields, and one function per enum variant with
+///   fields, named after it in snake case (`project_` for a variant called `Project`), or as
+///   `#[flat(rename = "name")]` on the variant says. A parameter for a field of type `Near<X>`
+///   takes a builder of `X` and allocates the pointee (a list or string builder if `X` is a slice
+///   or `str`); one for a field of plain data marked `#[flat(into)]` takes `impl Into<FieldType>`;
 /// - for structs with fields, `XInit`, next to `X`: the same builders as the fields of a struct,
 ///   named and in any order (`XInit { name: "f", blocks: () }`), which writes what `X::new`
 ///   writes, with the same machine code;
@@ -424,14 +424,14 @@ pub use near::{Near, Offset};
 ///   pinned view), and for structs one method per field
 ///   (`_0`, `_1`, .. for tuple fields; a trailing underscore for fields named `set`,
 ///   `replace`, `pin` or `update`) returning the field's handle, with the field's visibility;
-/// - `project(self: Pin<&mut X>) -> XPin<'_>`: the fields of a pinned value, all pinned, as a
-///   struct or an enum with the shape of `X`. `X` is `Unpin` exactly when its fields are, and
-///   cannot implement it by hand. The types `XPin` and, for enums with fields, `XMut` are
-///   defined next to `X`;
-/// - for enums with fields, `as_mut` on the handle and the enum `XMut<'a, 'e>` it returns, all
-///   of whose variants are tuple-like: unit variants stay units, a variant with one field holds
-///   that field's handle, and a variant with several fields holds a handle with a method per
-///   field (and no `set` or `replace`, so the variant cannot change under it).
+/// - for a type with fields, `project(self: Pin<&mut X>) -> XPin<'_>`: the fields of a pinned
+///   value, all pinned, as a struct or an enum with the shape of `X`. `X` is `Unpin` exactly when
+///   its fields are, and cannot implement it by hand. The types `XPin` and, for enums with
+///   fields, `XMut` are defined next to `X`;
+/// - for enums with fields, `as_mut` on the handle and the enum `XMut<'a, 'e, S>` it returns, `S`
+///   the storage of the region. Its variants are tuple-like: a variant without fields is a unit,
+///   one with one field holds that field's handle, and one with several fields holds a handle
+///   with a method per field (and no `set` or `replace`, so the variant cannot change under it).
 ///
 /// The type bounds each of its type parameters by [`Flat`], so the impls that a `derive` writes,
 /// such as `Debug`, which reads the pointees, have that bound: do not write it again. Lifetime

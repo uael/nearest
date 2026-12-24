@@ -7,7 +7,7 @@ on:
 
 # A push to a pull request ends the run of the push before it, whose jobs would hold the runners.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 env:
