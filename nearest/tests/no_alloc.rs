@@ -52,6 +52,39 @@ fn build_edit_move_and_load() {
   assert!(std::panic::catch_unwind(build).is_err());
 }
 
+/// As aligned as a stored type may be, on every target: more than a `u64` on `i686`.
+#[flat]
+#[repr(C, align(8))]
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct Aligned(u64);
+
+#[flat]
+#[derive(Debug, PartialEq)]
+struct Table {
+  id: u8,
+  one: Near<Aligned>,
+  more: Near<[Aligned]>,
+}
+
+/// Every reference into an array and into a slice is aligned, which Miri checks.
+#[test]
+fn an_array_and_a_slice_are_aligned_to_8() {
+  for id in 0..8 {
+    let table = Table::new(id, Aligned(1), [Aligned(2), Aligned(3)]);
+    let array = Region::new_in(table, [MaybeUninit::<Word>::uninit(); 8]);
+    let mut buffer = words(64);
+    let slice = Region::new_in(&*array, &mut buffer[..]);
+    for bytes in [array.as_bytes().unwrap(), slice.as_bytes().unwrap()] {
+      assert!(bytes.as_ptr().addr().is_multiple_of(8));
+      let read = nearest::view::<Table>(bytes).unwrap();
+      assert_eq!(
+        (read.id, *read.one, &read.more[..]),
+        (id, Aligned(1), &[Aligned(2), Aligned(3)][..])
+      );
+    }
+  }
+}
+
 /// Under Miri everything below is eight times smaller: the same paths, in seconds rather than
 /// minutes (the time that Miri reports is not the one that passes).
 const SCALE: usize = if cfg!(miri) { 8 } else { 1 };

@@ -63,9 +63,9 @@ pub const fn fits<T>() {
   };
 }
 
-/// Rejects, at compile time, a `T` that a pointer of `O` cannot lead to: one that a region
-/// cannot hold, or that holds a narrower pointer. The pointers of the root bound the region,
-/// so pointers may only get wider going down.
+/// Rejects, at compile time, a `T` that a pointer of `O` cannot lead to: one that a region cannot
+/// hold, or that holds a pointer that reaches less. The pointers of the root bound the region, so
+/// what they reach may only grow going down.
 pub const fn fits_behind<T: Flat, O: Offset>() {
   fits::<T>();
   offset::<O>();

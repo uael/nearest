@@ -246,6 +246,8 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 /// What can be checked when compiling is checked where a region uses `O`: `Self` is 2, 4 or 8
 /// bytes, `NonZero` and `Option<NonZero>` have its size, `NonZero` has its alignment, and
 /// [`LIMIT`](Offset::LIMIT) is a multiple of 8 that the integers of `Self` reach.
+// The derives of `core` bound each type parameter by their own trait: with these supertraits, a type
+// that is generic over `O: Offset` can have them.
 pub unsafe trait Offset: Flat + Copy + fmt::Debug + Eq + Ord + Hash {
   /// A `Self` that is not zero, which is what a `Near` holds.
   ///

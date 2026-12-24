@@ -68,9 +68,10 @@ and vary by a third.
 **nearest** keeps a value and everything it points to in the bytes of a `Storage`: a block of any
 allocator, or an array or a slice. Every pointer is a 4-byte offset relative to its own address, so
 `Clone` is a `memcpy` and reading is plain `&T`; edits go through handles checked by the borrow
-checker. **`nearest/CLAUDE.md` is the specification** (public surface, invariants, mechanics, files,
-what is left out and why): read it before changing the library, and keep it, the docs of the items
-and `README.md`, which is the crate page too, in step with the code.
+checker. **`nearest/CLAUDE.md` is the specification** (what the docs of an item cannot say: what
+holds across the crate, how it works inside, what is left out and why): read it before changing the
+library, and keep it, the docs of the items and `README.md`, which is the crate page too, in step
+with the code.
 
 - **`nearest/`** — the library (`#![no_std]`; default feature `alloc`, opt-in `serde`)
 - **`nearest-derive/`** — the `#[flat]` attribute, re-exported as `nearest::flat`
