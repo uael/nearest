@@ -13,6 +13,7 @@
 //! [Storage]: Storage
 //! [Flat trait]: Flat
 //! [Emit]: Emit
+//! [option]: option
 //! [Handle]: Handle
 #![doc = include_str!("../README.md")]
 #![cfg_attr(
@@ -35,7 +36,7 @@ mod storage;
 
 pub use bytes::{Error, view, view_unchecked};
 pub use edit::{Handle, Old, Place, Plain};
-pub use flat::{Emit, Flat};
+pub use flat::{Emit, Flat, option};
 pub use near::{Near, Offset};
 /// Makes a struct or an enum storable in a region.
 ///
@@ -57,8 +58,9 @@ pub use near::{Near, Offset};
 ///
 /// A constructor takes for each field what the handle of the field writes (see [`Flat::Value`] and
 /// [`Emit`]): for a list or a string its contents, and for a field `Near<T>` a builder of the `T`,
-/// for which it makes the pointer. A `Near<Near<u32>>` takes a `u32` too. `XInit { name: "f",
-/// blocks: () }` takes the same as `X::new("f", ())`, in any order.
+/// for which it makes the pointer. A `Near<Near<u32>>` takes a `u32` too. An optional pointer takes
+/// `None`, or what [`option`] returns. `XInit { name: "f", blocks: () }` takes the same as
+/// `X::new("f", ())`, in any order.
 ///
 /// `#[flat(rename = "name")]` gives the constructor of a variant another name, which two variants
 /// need when theirs would be the same. `#[flat(into)]` makes the parameter of a field of plain data

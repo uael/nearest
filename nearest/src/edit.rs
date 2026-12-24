@@ -185,7 +185,7 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
   /// # Examples
   ///
   /// ```
-  /// use nearest::{Near, Region, flat};
+  /// use nearest::{Near, Region, flat, option};
   ///
   /// #[flat]
   /// struct Func { name: Near<str>, args: Near<[u32]>, next: Option<Near<Func>> }
@@ -194,7 +194,7 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
   /// let f = r.edit();
   /// f.name().set("main");
   /// f.args().set(Near::from_iter(5..8));
-  /// f.next().set(Near::new(Func::new("g", (), None)));
+  /// f.next().set(option(Some(Func::new("g", (), None))));
   /// assert_eq!((&*r.name, &r.args[..]), ("main", &[5, 6, 7][..]));
   /// assert_eq!(r.next.as_ref().map(|next| &*next.name), Some("g"));
   /// ```
@@ -363,7 +363,7 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
 /// # Examples
 ///
 /// ```
-/// use nearest::{Edit, Emit, Flat, Handle, Near, Region, flat};
+/// use nearest::{Edit, Emit, Flat, Handle, Near, Region, flat, option};
 ///
 /// /// Writes `value` over the place, whatever it holds. `T::Value` is what the handle writes: for a
 /// /// pointer that of its pointee, and for every other type the type itself.
@@ -374,7 +374,7 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
 /// #[flat]
 /// struct Node { value: u32, next: Option<Near<Node>> }
 ///
-/// let mut r = Region::new(Node::new(1, Near::new(Node::new(2, None))));
+/// let mut r = Region::new(Node::new(1, option(Some(Node::new(2, None)))));
 /// let n = r.edit();
 /// reset::<Option<Near<Node>>>(n.next(), None);
 /// reset::<Node>(n, Node::new(3, None));
@@ -893,12 +893,12 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
   /// # Examples
   ///
   /// ```
-  /// use nearest::{Near, Region, flat};
+  /// use nearest::{Near, Region, flat, option};
   ///
   /// #[flat]
   /// struct Node { value: u32, next: Option<Near<Node>> }
   ///
-  /// let mut r = Region::new(Node::new(1, Near::new(Node::new(2, None))));
+  /// let mut r = Region::new(Node::new(1, option(Some(Node::new(2, None)))));
   /// if let Some(next) = r.edit().next().as_mut() {
   ///   *next.value() = 20;
   ///   assert!(next.next().as_mut().is_none());
@@ -943,15 +943,15 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
   /// # Examples
   ///
   /// ```
-  /// use nearest::{Near, Region, flat};
+  /// use nearest::{Near, Region, flat, option};
   ///
   /// #[flat]
   /// struct Node { value: u32, next: Option<Near<Node>> }
   ///
-  /// let mut r = Region::new(Node::new(1, Near::new(Node::new(2, None))));
+  /// let mut r = Region::new(Node::new(1, option(Some(Node::new(2, None)))));
   /// let n = r.edit();
   /// let next = n.next().take().unwrap();
-  /// n.next().insert(Node::new(3, Near::new(next))); // put a node in front
+  /// n.next().insert(Node::new(3, option(Some(next)))); // put a node in front
   /// let next = r.next.as_ref().unwrap();
   /// assert_eq!((next.value, next.next.as_ref().unwrap().value), (3, 2));
   /// ```

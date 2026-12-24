@@ -6,7 +6,7 @@
 use std::{marker::PhantomData, num::NonZero};
 
 use nearest::{
-  Flat, Near, Region, flat,
+  Flat, Near, Region, flat, option,
   puns::{
     self,
     Error::Validity,
@@ -80,7 +80,7 @@ struct Line {
 
 #[test]
 fn a_type_can_lead_to_many_others() {
-  let r = Region::new(Line::new(Link::new(Near::new(Link::new(None)))));
+  let r = Region::new(Line::new(Link::new(option(Some(Link::new(None))))));
   assert!(r.first.next.as_ref().is_some_and(|link| link.next.is_none()));
 }
 
@@ -255,7 +255,7 @@ struct Named {
 fn optional_pointers() {
   // `Option<Near>` has the layout of `Near`: zero is `None`.
   assert_eq!(size_of::<Maybe>(), size_of::<Named>());
-  let owned = Region::new(Maybe::new(1, Near::new(7), [Maybe::new(9, None, ())]));
+  let owned = Region::new(Maybe::new(1, option(Some(7)), [Maybe::new(9, None, ())]));
   assert_eq!(Region::<Maybe>::from_bytes(owned.as_bytes().unwrap()).as_deref(), Ok(&*owned));
   // An image whose pointer is not null is one whose pointer may not be.
   let named = nearest::view::<Named>(owned.as_bytes().unwrap()).unwrap();
@@ -399,7 +399,7 @@ fn a_value_that_breaks_a_rule_is_copied_and_moved() {
       .collect::<Vec<_>>()
   };
   // `9 > 1` and `8 > 2`: both break `lo <= hi`, one inside the other.
-  let bad = Ruled::new(u16le::new(9), u16le::new(1), "bad", Near::new(leaf(8, 2, "worse")));
+  let bad = Ruled::new(u16le::new(9), u16le::new(1), "bad", option(Some(leaf(8, 2, "worse"))));
   let mut r = Region::new(Book::new((bad, leaf(1, 2, "good"))));
   let names = r.edit().names();
   names.insert(0, leaf(7, 3, "front"));

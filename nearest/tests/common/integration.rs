@@ -5,7 +5,7 @@ use std::{
   panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use nearest::{Edit, Emit, Flat, Near, flat};
+use nearest::{Edit, Emit, Flat, Near, flat, option};
 
 /// A region in the storage under test, `Store`: a block of the global allocator
 /// (`integration.rs`), or of an allocator written in the test (`user_alloc.rs`).
@@ -251,7 +251,7 @@ fn func() -> Region<Func> {
     Block::new(
       0,
       (Inst::new(1, [10, 20, 30]), Inst::new(2, ())),
-      Near::new(Block::new(1, [Inst::new(3, Near::from_iter(0..5))], None)),
+      option(Some(Block::new(1, [Inst::new(3, Near::from_iter(0..5))], None))),
     ),
     true,
   ))
@@ -382,7 +382,7 @@ fn every_emit_source() {
       Inst::new(5, Near::from_iter(v.iter().map(|x| x * 2))), // an iterator
       Inst::new(6, &other.entry.insts[0].args),               // a copy of a list
     ),
-    Near::new(&*other.entry), // a deep copy from another region
+    option(Some(&*other.entry)), // a deep copy from another region
   ));
   assert_eq!(ops(&r), [1, 2, 3, 4, 5, 6]);
   assert_eq!(r.insts[0].args[..], [5, 6, 7]);
@@ -408,7 +408,7 @@ fn every_emit_source() {
   assert_eq!(ptrs.items.iter().map(|e| eval(e)).collect::<Vec<_>>(), [1, -2]);
 
   // `Near::new` writes `Option<Near<T>>`; `None` is a value.
-  let e = region(Stmt::r#return(Near::new(Expr::Lit(1))));
+  let e = region(Stmt::r#return(option(Some(Expr::Lit(1)))));
   assert!(matches!(&*e, Stmt::Return { value: Some(v) } if **v == Expr::Lit(1)));
   let e = region(Stmt::r#return(None));
   assert_eq!(*e, Stmt::Return { value: None });
@@ -463,7 +463,7 @@ fn into_parameters() {
   let one = NonZero::new(1u8).unwrap();
   let s = region(Sample::new(7u8, 1.5f32, one, "s"));
   assert_eq!((s.id, s.ratio, s.count.get(), &*s.name), (7, 1.5, 1, "s"));
-  let r = region(Figure::rect(2u16, 3, Near::new(Figure::disc(4u8))));
+  let r = region(Figure::rect(2u16, 3, option(Some(Figure::disc(4u8)))));
   assert!(matches!(&*r, Figure::Rect { w: 2, h: 3, next: Some(n) } if **n == Figure::Circle(4)));
   // The values themselves, a copy and handles work as before.
   let mut l = region(Lst::<Sample>::new([Sample::new(1u64, 2.0, NonZero::<u32>::MIN, "x")]));
@@ -795,10 +795,10 @@ fn enum_handles() {
 /// over a `Some` is zeros again, from a value on the stack and from a copy of a region's.
 #[test]
 fn a_value_overwrites_every_pointer() {
-  let mut b = region(Block::new(0, [Inst::new(1, [2])], Near::new(Block::new(5, (), None))));
+  let mut b = region(Block::new(0, [Inst::new(1, [2])], option(Some(Block::new(5, (), None)))));
   b.edit().set(Block::new(1, (), None));
   assert!(b.next.is_none() && b.insts.is_empty() && b.id == 1);
-  b.edit().set(Block::new(2, (), Near::new(Block::new(6, (), None))));
+  b.edit().set(Block::new(2, (), option(Some(Block::new(6, (), None)))));
   let none = region(Block::new(3, (), None));
   b.edit().set(&*none);
   assert!(b.next.is_none() && b.id == 3);
@@ -906,15 +906,22 @@ fn option_handles() {
   assert_eq!(b.next.as_ref().map(|n| (n.id, n.next.is_none())), Some((4, true)));
   b.edit().next().set(None);
   assert!(b.next.is_none());
-  b.edit().next().set(Near::new(Block::new(5, (), None)));
+  b.edit().next().set(option(Some(Block::new(5, (), None))));
   // `take`: push a block in front, the old one moves; `take` allocates nothing.
   let e = b.edit();
   let before = e.next().as_mut().map(|n| n.id);
   let old = e.next().take().unwrap();
   assert!(e.next().is_none());
-  e.next().insert(Block::new(6, (), Near::new(old)));
+  e.next().insert(Block::new(6, (), option(Some(old))));
   let n = b.next.as_ref().unwrap();
   assert_eq!((before, n.id, n.next.as_ref().unwrap().id), (Some(5), 6, 5));
+  // What follows the next block takes its place, whether or not there is any.
+  for left in [Some(5), None] {
+    let e = b.edit();
+    let rest = e.next().as_mut().and_then(|n| n.next().take());
+    e.next().set(option(rest));
+    assert_eq!(b.next.as_ref().map(|n| n.id), left);
+  }
   // Optional pointers to plain data are `&mut T`.
   let mut o = region(Pair::new(0u8, None::<Near<u64>>));
   *o.edit().second().insert(1) += 1;
@@ -939,7 +946,7 @@ fn generic_code_writes_through_a_getter() {
   let mut pointers =
     region(Lst::<Near<Expr>>::new([Near::new(Expr::Lit(1)), Near::new(Expr::Lit(2))]));
   let mut optional =
-    region(Lst::<Option<Near<Expr>>>::new([Near::new(Expr::Lit(1)), Near::new(Expr::Lit(2))]));
+    region(Lst::<Option<Near<Expr>>>::new([1, 2].map(|i| option(Some(Expr::Lit(i))))));
   fill(&mut numbers, &3);
   fill(&mut values, &Expr::Lit(4));
   fill(&mut pointers, &Expr::Lit(5));
@@ -962,7 +969,7 @@ fn builders_and_projections_are_const() {
   const fn id(entry: std::pin::Pin<&mut Entry>) -> std::pin::Pin<&mut u32> {
     entry.project().id
   }
-  let mut r = region(const { Entry::new(1, "one", Near::new(Entry::new(2, "two", None))) });
+  let mut r = region(const { Entry::new(1, "one", option(Some(Entry::new(2, "two", None)))) });
   id(r.edit().pin()).set(3);
   let next = r.next.as_ref().unwrap();
   assert_eq!((r.id, &*r.name, next.id, &*next.name), (3, "one", 2, "two"));
@@ -1155,7 +1162,7 @@ fn a_panic_leaves_the_old_value() {
   fails(|| {
     let _ = e.name().replace(Boom);
   });
-  fails(|| e.entry().next().set(Near::new(Block::new(1, (), Boom))));
+  fails(|| e.entry().next().set(option(Some(Block::new(1, (), Boom)))));
   fails(|| {
     e.entry().next().insert(Block::new(1, (Inst::new(0, ()), Boom), None));
   });
@@ -1274,11 +1281,11 @@ fn rec() -> Region<Rec> {
         Color::Green,
         "kid",
         [leaf('c')],
-        Near::new(Expr::Lit(5)),
+        option(Some(Expr::Lit(5))),
         [7],
       ),
     ),
-    Near::new(Expr::add(Expr::Lit(1), Expr::neg(Expr::Lit(2)))),
+    option(Some(Expr::add(Expr::Lit(1), Expr::neg(Expr::Lit(2))))),
     [1, 2],
   ))
 }
@@ -1779,7 +1786,7 @@ fn random_edits_match_a_model() {
     let mut r = region(Doc::new(0, "root", (), None));
     let mut om: Vec<MItem> = vec![];
     let mut other = region(Lst::<Item>::new(()));
-    let copied = region(Item::new(7, [7, 7], Near::new(Label::new(70, "other"))));
+    let copied = region(Item::new(7, [7, 7], option(Some(Label::new(70, "other")))));
     for step in 0..steps {
       let depth = rng.below(chain_len(&m));
       let (dm, de) = (walk(&mut m, depth), walk_edit(r.edit(), depth));
@@ -1879,7 +1886,7 @@ fn random_edits_match_a_model() {
             std::mem::replace(dm, MDoc { id: s, name: "w".into(), items: vec![], next: None });
           dm.next = Some(Box::new(old));
           let old = de.replace(Doc::new(0, "", (), None));
-          de.set(Doc::new(s, "w", (), Near::new(old)));
+          de.set(Doc::new(s, "w", (), option(Some(old))));
         }
         17 if dm.next.is_some() => {
           // Hoist: `next` takes its parent's place.
@@ -1908,10 +1915,7 @@ fn random_edits_match_a_model() {
           let old = dm.next.take();
           dm.next = Some(Box::new(MDoc { id: s, name: "f".into(), items: vec![], next: old }));
           let old = de.next().take();
-          let new = de.next().insert(Doc::new(s, "f", (), None));
-          if let Some(old) = old {
-            new.next().set(Near::new(old));
-          }
+          de.next().insert(Doc::new(s, "f", (), option(old)));
         }
         21 if len > 1 => {
           // Two items trade places through `replace` and `set`.
@@ -2109,7 +2113,7 @@ mod update {
     panic::{AssertUnwindSafe, catch_unwind},
   };
 
-  use nearest::{Edit, Near, Old, flat};
+  use nearest::{Edit, Near, Old, flat, option};
 
   use super::{Expr, ExprMut, Region, Store, region, show};
 
@@ -2155,7 +2159,7 @@ mod update {
     let mut n = region(Node::new(1, "a", [Node::new(7, "k", (), None)], None));
     let node = n.edit();
     node.next().insert(Node::new(3, "c", (), None));
-    node.next().update(|rest| Near::new(Node::new(2, "b", (), rest))); // goes in front
+    node.next().update(|rest| option(Some(Node::new(2, "b", (), rest)))); // goes in front
     node.kids().update(|old| [Node::new(8, "group", old, None)]); // the kids go one level down
     node.name().update(|old| old);
     assert_eq!((chain(&n), &*n.name), (vec![1, 2, 3], "a"));
@@ -2217,7 +2221,7 @@ mod update {
 mod pinned {
   use std::pin::Pin;
 
-  use nearest::{Near, flat};
+  use nearest::{Near, flat, option};
 
   use super::{Block, BlockPin, Expr, ExprPin, Inst, InstPin, Load, Region, region, show};
 
@@ -2331,7 +2335,7 @@ mod pinned {
     assert_eq!(r.insts.len(), 3);
 
     let mut n =
-      region(Node::new(0, [Node::new(1, (), None)], Near::new(Node::new(2, (), None))));
+      region(Node::new(0, [Node::new(1, (), None)], option(Some(Node::new(2, (), None)))));
     let NodePin { mut id, kids, next } = n.edit().pin().project();
     let mut next = next.as_pin_mut().map(Near::as_pin_mut).unwrap().project();
     for kid in kids.iter_pin_mut() {
@@ -2345,7 +2349,7 @@ mod pinned {
 
 /// Names that the generated code keeps for itself, and `Self` inside a field type.
 mod names {
-  use nearest::{Near, flat};
+  use nearest::{Near, flat, option};
 
   use super::{Lst, Region, region};
 
@@ -2408,7 +2412,7 @@ mod names {
     }
     assert!(matches!(&*plan, Plan::Project(input, 3) if matches!(**input, Plan::Scan(1))));
 
-    let mut host = region(Host::plan(1, Near::new(Host::http_server_v2(2))));
+    let mut host = region(Host::plan(1, option(Some(Host::http_server_v2(2)))));
     if let HostMut::Project(p) = host.edit().as_mut() {
       p.next().insert(Host::http_server(3));
     }

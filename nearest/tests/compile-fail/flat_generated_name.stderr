@@ -8,7 +8,7 @@ error[E0277]: `impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>
    | return type was inferred to be `HandleInit<impl ::nearest::Emit<<u32 as ::nearest::Flat>::Value>, impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>() /     size_of::<usize>()] as ::nearest::Flat>::Value>>` here
    |
    = note: for a field `Near<X>`, a constructor takes what is written as an `X`
-   = note: an optional pointer is written as `None` or `Near::new(..)`
+   = note: an optional pointer is written as `None` or `option(Some(..))`
    = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
 note: required for `HandleInit<impl ::nearest::Emit<<u32 as ::nearest::Flat>::Value>, impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>() /     size_of::<usize>()] as ::nearest::Flat>::Value>>` to implement `Emit<Handle>`
   --> tests/compile-fail/flat_generated_name.rs:15:1
@@ -25,7 +25,7 @@ error[E0277]: `impl Emit<[u8; 805]>` cannot be written as `[u8; 1]`
   |
   = help: the trait `Emit<[u8; 1]>` is not implemented for `impl Emit<[u8; 805]>`
   = note: for a field `Near<X>`, a constructor takes what is written as an `X`
-  = note: an optional pointer is written as `None` or `Near::new(..)`
+  = note: an optional pointer is written as `None` or `option(Some(..))`
   = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
   = help: the following other types implement trait `Emit<T>`:
             `&T` implements `Emit<T>`

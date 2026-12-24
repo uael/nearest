@@ -60,12 +60,12 @@ use crate::{
 /// # Examples
 ///
 /// ```
-/// use nearest::{Near, Region, flat};
+/// use nearest::{Near, Region, flat, option};
 ///
 /// #[flat]
 /// struct Pair { name: Near<str>, values: Near<[u32]>, next: Option<Near<Pair>> }
 ///
-/// let r = Region::new(Pair::new("a", [1, 2, 3], Near::new(Pair::new("b", (), None))));
+/// let r = Region::new(Pair::new("a", [1, 2, 3], option(Some(Pair::new("b", (), None)))));
 /// assert_eq!(&*r.name, "a");
 /// assert_eq!(r.values.iter().sum::<u32>(), 6);
 /// assert_eq!(&*r.next.as_ref().unwrap().name, "b");
@@ -381,21 +381,22 @@ fixed! {
 impl<T: Flat, O: Offset> Near<T, O> {
   /// Returns the builder of a pointer to a new `T`, which is written from `value`.
   ///
-  /// It is for an optional pointer, for the elements of a list of pointers, and for a function that
-  /// returns a builder. A constructor takes the builder of a `T` itself for a field `Near<T>`.
+  /// It is for the elements of a list of pointers, and for a function that returns a builder. A
+  /// constructor takes the builder of a `T` itself for a field `Near<T>`, and
+  /// [`option`](crate::option) that for a field `Option<Near<T>>`.
   ///
   /// # Examples
   ///
   /// ```
-  /// use nearest::{Near, Region, flat};
+  /// use nearest::{Near, Region, flat, option};
   ///
   /// #[flat]
   /// struct Boxed { inner: Near<u64>, maybe: Option<Near<u64>>, many: Near<[Near<u64>]> }
   ///
-  /// let r = Region::new(Boxed::new(7, Near::new(8), [Near::new(9)]));
+  /// let r = Region::new(Boxed::new(7, option(Some(8)), [Near::new(9)]));
   /// assert_eq!((*r.inner, r.maybe.as_deref(), *r.many[0]), (7, Some(&8), 9));
   /// ```
-  pub const fn new(value: impl Emit<T>) -> impl Emit<Self> + Emit<Option<Self>> {
+  pub const fn new(value: impl Emit<T>) -> impl Emit<Self> {
     New(value)
   }
 }

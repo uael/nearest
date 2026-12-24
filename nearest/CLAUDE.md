@@ -19,9 +19,9 @@ follows its pointers. The loaders check bytes with it alone.
 
 - The attribute `#[flat]`, the traits `Flat`, `Emit`, `Handle`, `Offset` and `Storage`, the types
   `Near`, `Region`, `Buf`, `Word`, `Place`, `Plain`, `Old` and `Error`, the alias `Edit`, the
-  functions `view` and `view_unchecked`, and the crate `puns`, so that a user has the derive and the
-  `puns::num` of the version that `nearest` uses. Add an item only when it has a user and the others
-  cannot do its work.
+  functions `option`, `view` and `view_unchecked`, and the crate `puns`, so that a user has the
+  derive and the `puns::num` of the version that `nearest` uses. Add an item only when it has a user
+  and the others cannot do its work.
 - Hidden, for the code that the macro writes: `nearest::__private`, `Place::{new, field, value,
   value_mut}`, `Handle::place`, and the items of `Flat` and `Emit` that their docs do not show. A
   hidden function of a handle takes no `self`, since a method would hide one of the value, such as
