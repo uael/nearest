@@ -46,6 +46,7 @@ use crate::{
 /// *b.id() += 1;
 /// b.insts().push(2);
 /// b.insts().sort(); // a `&mut [u32]`
+/// assert_eq!(b.name().len(), 2); // a `&str`
 /// b.name().set("entry");
 /// b.next().insert(Block::new(9, (), "exit", None));
 /// assert_eq!((r.id, &r.insts[..], &*r.name), (1, &[1, 2, 3][..], "entry"));
@@ -110,10 +111,10 @@ impl<'e, T, S: Storage + 'e> Place<'e, T, S> {
   /// # Safety
   /// A `U` is at that offset whenever the `T` is valid.
   #[doc(hidden)]
-  pub unsafe fn field<U: Flat>(&mut self, off: usize) -> &mut U::Edit<'e, S> {
+  pub unsafe fn field<U: Flat>(this: &mut Self, off: usize) -> &mut U::Edit<'e, S> {
     // SAFETY: per the caller; the field is reached only through the returned handle, which
     // borrows this one.
-    unsafe { U::edit(self.buf(), self.position() + off) }
+    unsafe { U::edit(this.buf(), this.position() + off) }
   }
 }
 
@@ -339,7 +340,8 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
 }
 
 /// What every handle does, whatever the type of its place: the trait of
-/// [`Edit<'e, T>`](crate::Edit), so that code generic over the stored type writes through a handle.
+/// [`Edit<'e, T>`](crate::Edit) and of what the getters of a handle give, so that code generic over
+/// the stored type writes through a handle.
 ///
 /// Every handle has these three as its own methods too, so only such code needs the trait.
 ///
@@ -368,18 +370,19 @@ pub trait Handle<
   #[cfg(not(feature = "alloc"))] S: Storage + 'e,
 >
 {
-  /// The place, whose methods the others call.
+  /// The place, whose methods the others call. A function, so that it hides no method of what the
+  /// handle reads as.
   #[doc(hidden)]
-  fn place(&mut self) -> &mut Place<'e, T, S>;
+  fn place(this: &mut Self) -> &mut Place<'e, T, S>;
 
   /// Writes `value` over the value, like `*place = value`.
   fn set(&mut self, value: impl Emit<T>) {
-    self.place().set(value);
+    Self::place(self).set(value);
   }
 
   /// Writes `value` over the value and returns the old one, like `mem::replace`.
   fn replace(&mut self, value: impl Emit<T>) -> Old<'e, T, S> {
-    self.place().replace(value)
+    Self::place(self).replace(value)
   }
 
   /// Writes over the value what `f` builds from the old one, which moves into it: see
@@ -388,13 +391,19 @@ pub trait Handle<
   where
     'e: 'a,
   {
-    self.place().update(f);
+    Self::place(self).update(f);
   }
 }
 
 impl<'e, T: Flat, S: Storage + 'e> Handle<'e, T, S> for Place<'e, T, S> {
-  fn place(&mut self) -> &mut Self {
-    self
+  fn place(this: &mut Self) -> &mut Self {
+    this
+  }
+}
+
+impl<'e, T: Flat, S: Storage + 'e, H: ?Sized + Handle<'e, T, S>> Handle<'e, T, S> for &mut H {
+  fn place(this: &mut Self) -> &mut Place<'e, T, S> {
+    H::place(this)
   }
 }
 
@@ -467,8 +476,8 @@ impl<'a, 'e, T: Flat + Copy, S: Storage + 'e> Plain<'a, 'e, T, S> {
 }
 
 impl<'e, T: Flat + Copy, S: Storage + 'e> Handle<'e, T, S> for Plain<'_, 'e, T, S> {
-  fn place(&mut self) -> &mut Place<'e, T, S> {
-    self.0
+  fn place(this: &mut Self) -> &mut Place<'e, T, S> {
+    this.0
   }
 }
 
@@ -847,7 +856,7 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
   /// ```
   pub fn as_mut(&mut self) -> Option<T::Ref<'_, 'e, S>> {
     // SAFETY: a `Some` holds a `Near<T>` at offset 0.
-    self.is_some().then(|| T::reference(unsafe { self.field::<Near<T, O>>(0) }))
+    self.is_some().then(|| T::reference(unsafe { Self::field::<Near<T, O>>(self, 0) }))
   }
 
   /// Points to a new pointee written from `value`, like [`Option::insert`]; returns its handle.

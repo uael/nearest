@@ -85,5 +85,5 @@ note: required by a bound in `Place::<'e, T, S>::field`
   |
   | impl<'e, T, S: Storage + 'e> Place<'e, T, S> {
 ...
-  |   pub unsafe fn field<U: Flat>(&mut self, off: usize) -> &mut U::Edit<'e, S> {
+  |   pub unsafe fn field<U: Flat>(this: &mut Self, off: usize) -> &mut U::Edit<'e, S> {
   |                          ^^^^ required by this bound in `Place::<'e, T, S>::field`

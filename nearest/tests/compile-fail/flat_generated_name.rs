@@ -15,7 +15,7 @@ enum Builder {
 #[flat]
 struct Handle {
   id: u32,
-  bytes: [u8; size_of::<&__NearestEdit<Buf<Global>>>()],
+  words: [u8; size_of::<&__NearestEdit<Buf<Global>>>() / size_of::<usize>()],
 }
 
 fn main() {}

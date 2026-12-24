@@ -345,7 +345,7 @@ impl<T: Flat, O: Offset> Near<T, O> {
   /// let r = Region::new(Boxed::new(7, Near::new(8), [Near::new(9)]));
   /// assert_eq!((*r.inner, r.maybe.as_deref(), *r.many[0]), (7, Some(&8), 9));
   /// ```
-  pub fn new(value: impl Emit<T>) -> impl Emit<Self> + Emit<Option<Self>> {
+  pub const fn new(value: impl Emit<T>) -> impl Emit<Self> + Emit<Option<Self>> {
     New(value)
   }
 
@@ -392,8 +392,7 @@ impl<T: Flat, O: Offset> Near<[T], O> {
   /// let r = Region::new(Squares::new(Near::from_iter((1..4).map(|i| i * i))));
   /// assert_eq!(r.values[..], [1, 4, 9]);
   /// ```
-  #[expect(clippy::should_implement_trait, reason = "a builder, not a `Near<[T]>`")]
-  pub fn from_iter<I: IntoIterator<Item: Emit<T>>>(items: I) -> impl Emit<Self> {
+  pub const fn from_iter<I: IntoIterator<Item: Emit<T>>>(items: I) -> impl Emit<Self> {
     Seq(items)
   }
 

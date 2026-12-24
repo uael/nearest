@@ -46,7 +46,7 @@ r = Region::new(&*r);
 let bytes = r.as_bytes().unwrap();
 let copy = Region::<Block>::from_bytes(bytes)?;
 // A memory-mapped file, or any slice aligned as a region is (to 8 bytes), is read in place.
-let block: &Block = nearest::view(map)?;
+let block: &Block = nearest::view(bytes)?;
 ```
 
 Enums get a view of their variant, and `replace` returns the old value, like `mem::replace`;
@@ -208,27 +208,26 @@ and refused when loaded).
 ## Bytes
 
 `as_bytes` returns the bytes in use of a region, borrowed: the value, what it reaches, and what
-edits left behind. It is `None` once a `&mut` to a type with padding was handed out, since an
+edits left behind. It is `None` once an edit handed out a `&mut` that can reach padding, since an
 assignment writes padding as uninitialized bytes. `from_bytes` copies bytes into a new region,
 checks them there, and keeps them as they are; `nearest::view` checks a slice, such as a
 memory-mapped file, and reads it in place, in a `const` too. Checking accepts the images of valid
-values whose pointees are in the order of a copy, with bytes that no pointer reaches between
-them, in one pass, in safe code, without recursion with the depth of the data, panics or memory
-from you: each value as its layout says (`puns`), its rules included. So the pointees of a loaded
-image form a tree, which editing it in place relies on: two pointers to one pointee, a pointee
-that overlaps a value, and a cycle are refused. The pointees that wait for their check are kept
-in its frame, which bounds them: past it, a check stops with `puns::Error::Limit`, as the docs of
-`view` say. Edits may move pointees out of that order, and so does a list built from an iterator
-that yields more than its size hint: before saving bytes that must load back as a region, check
-them with `view`, or save a copy, `Region::new(&*r)`, which is in that order and holds only what
-is reachable. Every loader returns
-`Result<_, Error>`: `Error::Invalid` says what `puns` found, and `Error::Alloc` that the
-storage did not give the bytes. For bytes you trust, or check yourself,
-`from_bytes_unchecked_in` and `view_unchecked` skip the check and are `unsafe`. An offset or a
-length is valid only as its `Offset` writes it: an `i64` that does not fit `isize` on a 32-bit
-target is invalid. The bytes hold the layout of the target, its values in the byte order of their
-types, and distances and lengths as their `Offset` writes them: native-endian for `i16`, `i32`
-and `i64`, or as their names say for the offsets of `puns::num`.
+values whose pointees are in the order of a copy, with bytes that no pointer reaches between them,
+in one pass, in safe code, without recursion with the depth of the data, panics or memory from you:
+each value as its layout says (`puns`), its rules included. So the pointees of a loaded image form a
+tree, which editing it in place relies on: two pointers to one pointee, a pointee that overlaps a
+value, and a cycle are refused. The pointees that wait for their check are kept in its frame, which
+bounds them: past it, a check stops with `puns::Error::Limit`, as the docs of `view` say. Edits may
+move pointees out of that order, and so does a list built from an iterator that yields more than its
+size hint: before saving bytes that must load back as a region, check them with `view`, or save a
+copy, `Region::new(&*r)`, which is in that order and holds only what is reachable. A value that
+breaks a rule of its type is refused in the copy too. Every loader returns `Result<_, Error>`:
+`Error::Invalid` says what `puns` found, and `Error::Alloc` that the storage did not give the bytes.
+For bytes you trust, or check yourself, `from_bytes_unchecked_in` and `view_unchecked` skip the
+check and are `unsafe`. An offset or a length is valid only as its `Offset` writes it: an `i64` that
+does not fit `isize` on a 32-bit target is invalid. The bytes hold the layout of the target, its
+values in the byte order of their types, and distances and lengths as their `Offset` writes them:
+native-endian for `i16`, `i32` and `i64`, or as their names say for the offsets of `puns::num`.
 
 ## Storage
 

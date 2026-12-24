@@ -82,21 +82,15 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
     return Err(Error::new_spanned(l, "`#[flat]` types are `'static`: no lifetime parameters"));
   }
 
-  // Every type parameter of the type is `Pun`, added to the bounds that the user wrote on it: the
-  // type has a layout only then. On the type, every impl has the bound, those that the derives of
-  // `core` write too (`Debug` reads the pointees, and the `Deref` of a pointer requires its pointee
-  // to be `Pun`), so the user does not write it.
+  // Every type parameter is `Flat`, added to the bounds that the user wrote on it. On the type, so
+  // that every impl has the bound, those that the derives of `core` write too (`Debug` reads the
+  // pointees, whose types need a layout), and the user does not write it.
   for param in input.generics.type_params_mut() {
-    param.bounds.push(parse_quote!(::nearest::puns::Pun));
+    param.bounds.push(parse_quote!(::nearest::Flat));
   }
   let name = &input.ident;
   let vis = &input.vis;
-  let mut generics = input.generics.clone();
-  // Every type parameter is `Flat` in the impls of this crate, added to the bounds of the type: a
-  // type bounded in two places is one that clippy sees twice.
-  for param in generics.type_params_mut() {
-    param.bounds.push(parse_quote!(::nearest::Flat));
-  }
+  let generics = input.generics.clone();
   let (impl_g, ty_g, where_c) = generics.split_for_impl();
   let self_ty = quote!(#name #ty_g);
   let type_params: Vec<_> = input.generics.type_params().map(|p| &p.ident).collect();
@@ -152,8 +146,10 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
   // of the field or, for a `Near<X>`, of the `X` that it allocates.
   let param = |f: &Field, into: bool, p: &Ident| {
     let ty = &f.ty;
-    let is_param =
-      |ty: &Type| matches!(ty, Type::Path(x) if type_params.iter().any(|t| x.path.is_ident(*t)));
+    let is_param = |ty: &Type| match bare(ty) {
+      Type::Path(x) => type_params.iter().any(|t| x.path.is_ident(*t)),
+      _ => false,
+    };
     match near_pointee(ty) {
       _ if into => {
         (quote!(::core::convert::Into<#ty>), quote!(::core::convert::Into::<#ty>::into(#p)))
@@ -230,7 +226,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
       quote! {
         #[doc = #doc]
         #lint
-        #vis fn #fname(#(#params: #ptys),*) -> impl ::nearest::Emit<Self> {
+        #vis const fn #fname(#(#params: #ptys),*) -> impl ::nearest::Emit<Self> {
           #check
           #body
         }
@@ -562,14 +558,15 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
   // The type is a `Pun` type: its layout and its valid values, for `puns` (the crate that
   // `nearest` re-exports), which checks loaded bytes, reads a value as another type, and reads
   // the `#[pun(..)]` attributes of the user. First, so that those come after the derive. Bounded
-  // by the bounds of the type, every type parameter `Pun` among them, which is what a layout
-  // needs, and what gives the type an identity (`puns` reads a pointer to it as the same pointer
-  // only then), and by nothing that the derive would find from the fields (`bound()`): through
-  // pointers, the bounds of types that hold each other would go round in a circle. Not `Flat`,
-  // so that the impls of `core` that the user derives, bounded by what the type states, read the
-  // pointees. `puns` takes `bound` only where there are bounds to write: an enum without fields
-  // has no type parameter.
-  let bound = input.generics.type_params().next().map(|_| quote!(, bound()));
+  // by the bounds of the type, and by nothing that the derive would find from the fields: through
+  // pointers, the bounds of types that hold each other would go round in a circle. Each type
+  // parameter is bounded by `Pun` by name, though `Flat` implies it, since the derive reads the
+  // text of a bound: a type with a parameter that it does not see as `Pun` has no identity. `puns`
+  // does not know then that a pointer leads to the same type, checks the pointees nested in each
+  // other, and refuses valid bytes a few levels deep. `puns` takes `bound` only where there are
+  // bounds to write: an enum without fields has no type parameter.
+  let puns: Vec<_> = type_params.iter().map(|p| quote!(#p: ::nearest::puns::Pun)).collect();
+  let bound = (!puns.is_empty()).then(|| quote!(, bound(#(#puns),*)));
   input.attrs.insert(0, parse_quote!(#[pun(crate = ::nearest::puns #bound)]));
   input.attrs.insert(0, parse_quote!(#[derive(::nearest::puns::Pun)]));
   // A pinned value must keep its pointers, so the type is `Unpin` exactly when its fields are.
@@ -606,7 +603,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
   let (pin_decl, project) = pinned.map_or((None, None), |(decl, body)| {
     let project = quote! {
       /// The fields of a pinned value, pinned, all at once.
-      #vis fn project<#lt>(self: #pin<&#lt mut Self>) -> #pin_name #p_ty {
+      #vis const fn project<#lt>(self: #pin<&#lt mut Self>) -> #pin_name #p_ty {
         // Fields of a pinned value are pinned, and nothing moves out of them.
         unsafe { #body }
       }
@@ -679,9 +676,9 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         #(#methods)*
       }
       impl #h_impl ::nearest::Handle<#e, #self_ty, #st> for #handle #h_ty #h_where {
-        fn place(&mut self) -> &mut ::nearest::Place<#e, #self_ty, #st> {
+        fn place(this: &mut Self) -> &mut ::nearest::Place<#e, #self_ty, #st> {
           #same
-          &mut self.0
+          &mut this.0
         }
       }
       impl #h_impl ::core::ops::Deref for #handle #h_ty #h_where {
@@ -783,15 +780,19 @@ fn is_pointer(ty: &Type) -> bool {
   near_pointee(ty).or_else(|| type_arg(ty, "Option", 1).and_then(near_pointee)).is_some()
 }
 
+/// `ty` without the parentheses around it, and without the group that a macro puts around it.
+fn bare(ty: &Type) -> &Type {
+  match ty {
+    Type::Group(g) => bare(&g.elem),
+    Type::Paren(p) => bare(&p.elem),
+    ty => ty,
+  }
+}
+
 /// `X` if `ty` is written `name<X, ..>`: any path ending in `name` with at least one and at most
 /// `most` type arguments.
 fn type_arg<'t>(ty: &'t Type, name: &str, most: usize) -> Option<&'t Type> {
-  let ty = match ty {
-    Type::Group(g) => &*g.elem,
-    Type::Paren(p) => &*p.elem,
-    ty => ty,
-  };
-  let Type::Path(p) = ty else { return None };
+  let Type::Path(p) = bare(ty) else { return None };
   let last = p.path.segments.last()?;
   match &last.arguments {
     PathArguments::AngleBracketed(a)

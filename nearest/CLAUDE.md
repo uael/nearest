@@ -29,12 +29,13 @@ bytes of a region the same on every machine.
   the version that `nearest` uses.
 - `trait Flat: puns::Pun + Sized + 'static`: `type Edit<'e, S: Storage + 'e>: ?Sized + Handle<'e,
   Self::Value, S>`, `type Value: Flat` (what its handle writes and a constructor takes for a field:
-  `Self`, the pointee's for `Near<T>`), `type Ref<'a, 'e: 'a, S: Storage + 'e>` (what getters
-  give: `&'a mut Edit<'e, Self, S>`, a `Plain` for plain data); the rest is hidden.
+  `Self`, the pointee's for `Near<T>`), `type Ref<'a, 'e: 'a, S: Storage + 'e>: Handle<'e,
+  Self::Value, S>` (what getters give: `&'a mut Edit<'e, Self, S>`, a `Plain` for plain data); the
+  rest is hidden.
   `trait Emit<T>`: all hidden; "can be written as a `T`". `type Edit<'e, T, S = Buf<Global>> =
   <T as Flat>::Edit<'e, S>`: the handle of a place holding a `T`.
-- `Near<T, O: Offset = i32>`: builders `new`, `from_iter`; pinned view `as_pin_mut`,
-  `iter_pin_mut`.
+- `Near<T, O: Offset = i32>`: `const` builders `new`, `from_iter`; pinned view `as_pin_mut`
+  (`const`), `iter_pin_mut`.
 - `unsafe trait Offset`: the integer of a `Near`, implemented for `i16`, `i32`, `i64`, for
   `puns::num::{i16le, i32le, i64le, i16be, i32be, i64be}`, and open to the user's: `type
   NonZero` (a `puns::Pun` type), `LIMIT` (defaulted from the size), `from_isize`, `to_isize`;
@@ -51,8 +52,8 @@ bytes of a region the same on every machine.
   `&mut [MaybeUninit<Word>]`.
 - `Word`: eight bytes aligned to 8, without padding, the element of an array or a slice storage.
 - `trait Handle<'e, T: Flat, S: Storage + 'e = Buf<Global>>`: `set`, `replace`, `update`,
-  implemented by every handle (each also has them as its own methods): the bound of `Flat::Edit`,
-  for code generic over the stored type.
+  implemented by every handle (each also has them as its own methods) and by a `&mut` to one: the
+  bound of `Flat::Edit` and `Flat::Ref`, for code generic over the stored type.
 - `Place<'e, T, S>`: the handle of a `T` that is plain data, a list, a string or an optional
   pointer, in a region of storage `S` (`Buf<Global>` by default, with `alloc`): `set`, `replace`,
   `update`, `pin`; for a `Near<[T], O>` also `push`, `insert`, `remove`, `swap`, `truncate`,
@@ -218,7 +219,7 @@ defaults to `2^(8 * size - 1) - 8`, the largest multiple of 8 of a signed intege
 
 `Near<T, O>` derives `puns::Pun` (`near.rs`): a `repr(transparent)` struct of its offset, an
 `InPlace<O::NonZero>` (so zero is not a `Near`, and `puns` makes no `Near`), with a named eager
-aim, `#[pun(pointer(mut pointee: <T as Pointee<O>>::Pointee))]`: the pointee starts
+aim, `#[pun(pointer(pointee: <T as Pointee<O>>::Pointee))]`: the pointee starts
 at the address of the pointer plus the offset, read as the layout of `O::NonZero` says.
 `aim::Pointee<O>` maps the `T` of the three pointers to their pointees, `puns::Pointee` types:
 
@@ -254,8 +255,8 @@ provenance of the buffer under Tree Borrows). The pinned view (`as_pin_mut`, `it
 calls `pointee_mut`, one `unsafe` block each, whose `// SAFETY:` is the contract of "Reading a
 pointee" in `aim.rs` (a `Near` owns its pointee alone).
 `Deref` requires only what the read needs, `T: Pun`; `#[flat]` bounds every type parameter of the
-type by `Pun`, so a generic type that derives `Debug` or `PartialEq` over a `Near<T>` reads it
-(`Pair`, `Lst`, `Tree` in `tests/common/integration.rs`, `Boxed` in `tests/layouts.rs`).
+type by `Flat`, a `Pun` type, so a generic type that derives `Debug` or `PartialEq` over a `Near<T>`
+reads it (`Pair`, `Lst`, `Tree` in `tests/common/integration.rs`, `Boxed` in `tests/layouts.rs`).
 
 `Option<Near<..>>` is the `Option` of the pointer, which `puns` lays out as the `Option` of its
 `NonZero`: of a native offset, the niche that `core` documents; of an offset of `puns::num`, the
@@ -376,7 +377,7 @@ Only what cannot be known before:
   usual.
 - **Bytes.** `len <= cap <= max` (the limit) and `cap` at most the bytes of the storage, also while
   unwinding; `[len, cap)` is zero, and the bytes past `cap` anything; `[0, len)` is initialized
-  while `init` holds, which only a `&mut` to a type with padding clears (see Bytes).
+  while `init` holds, which a `&mut` that can reach padding clears (see Bytes).
 - **Unsafe code.** `pub(crate)` never relaxes a safety precondition: a function that has one is
   an `unsafe fn`, whatever its visibility.
 
@@ -452,13 +453,14 @@ fn count<'a, 'e>(e: &'a mut Edit<'e, Block>) -> Plain<'a, 'e, u32> { e.count() }
 fn pop<'e>(list: &mut Edit<'e, Near<[Inst]>>) -> Old<'e, Inst> { list.remove(0) }
 ```
 
-Every handle has `set`, `replace`, `update` and `pin`, and derefs to its value (`[T]` and `str` for
-a list and a string), mutably for data without pointers (`T: Copy`). Beside them:
+Every handle has `set`, `replace`, `update` and `pin` (a `Plain` after its `edit`), and derefs to
+its value (`[T]` and `str` for a list and a string), mutably for data without pointers (`T: Copy`).
+Beside them:
 
 - plain `T` (numbers, `bool`, `char`, `NonZero`, `puns::num`, arrays of them): `Place<'e, T>`,
   given as `Plain`;
 - `#[flat]` struct: generated; a method per field;
-- `#[flat]` enum: generated; `as_mut`;
+- `#[flat]` enum: generated; `as_mut`, if a variant has fields;
 - `Near<[T]>`: `Place<'e, Near<[T]>>`; the operations of a list (see Lists);
 - `Option<Near<T>>`: `Place<'e, Option<Near<T>>>`; `as_mut() -> Option<T::Ref<'_, 'e, S>>`,
   `insert(x) -> T::Ref<'_, 'e, S>`, `take() -> Option<Old<'e, T, S>>`;
@@ -470,35 +472,36 @@ and `Plain` default it to `Buf<Global>` with `alloc`.
 
 ## Generated code
 
-On the type itself, `#[flat]` adds `::nearest::puns::Pun` to the bounds of each type parameter, and
-puts `#[derive(::nearest::puns::Pun)]` and `#[pun(crate = ::nearest::puns, bound())]` (without
+On the type itself, `#[flat]` adds `::nearest::Flat` to the bounds of each type parameter, and
+puts `#[derive(::nearest::puns::Pun)]` and `#[pun(crate = ::nearest::puns, bound(T: Pun))]` (without
 `bound` for a type without type parameters, which `puns` refuses on an enum without fields) first
-(so that the user's `#[pun(..)]` attributes, which it leaves as they are, come after the derive
-that reads them). This is the derive of `puns`, not code of this crate's: the layout of the type is
-what `puns` finds (`#[repr(C)]` for a struct, `#[repr(u8)]` for an enum, as `#[flat]` makes them),
-and every field type must be `Pun` (every `Flat` type is). The bounds of `Pun` are those of the
-type, every type parameter `Pun` among them, which a layout needs, and none that the derive would
-find from the fields (`bound()`): through pointers, the bounds of types that hold each other would
-go round in a circle (a user's `#[pun(bound(..))]` adds to them). The `Pun` bound is on the type,
-not only on the impl of `Pun`, so that the impls that the derives of `core` write (`Debug`, which
-reads the pointees) have it, and the user does not write it: written twice, clippy reports it. Not
-`Flat`: the `Pun` of a type that reads its pointees in such an impl must hold under the bounds that
-the impl has. The impls of `#[flat]` add `::nearest::Flat` to the bounds of each type parameter.
-A derive rather than an
-implementation written by `#[flat]`: the items of `Pun` are `puns`'s own, which it may change,
-and the derive is how it writes them for a struct or an enum. Consequences for a user: a type that
-derives `Pun` itself conflicts, and the field types of a `pub` type must be as visible as it is
-(the derive names them in public associated types). Deriving `Pun` exposes no more than `#[flat]`
-did: a loader already made any value whose fields are valid from bytes.
+(so that the user's `#[pun(..)]` attributes, which it leaves as they are, come after the derive that
+reads them). This is the derive of `puns`, not code of this crate's: the layout of the type is what
+`puns` finds (`#[repr(C)]` for a struct, `#[repr(u8)]` for an enum, as `#[flat]` makes them), and
+every field type must be `Pun` (every `Flat` type is). The bounds of `Pun` are those of the type,
+and none that the derive would find from the fields: through pointers, the bounds of types that hold
+each other would go round in a circle (a user's `#[pun(bound(..))]` adds to them). `bound(T: Pun)`
+names `Pun` for each type parameter `T`, though `Flat` implies it, since the derive reads the text
+of a bound: without it the type has no identity in `puns`, which then checks the pointees of a type
+that points at itself nested in each other, and refuses valid bytes a few levels deep. The bound is
+on the type, not only on the impls of `#[flat]`, so that the impls that the derives of `core` write
+(`Debug`, which reads the pointees) have it, and the user does not write it: written twice, clippy
+reports it. A derive rather than an implementation written by `#[flat]`: the items of `Pun` are
+`puns`'s own, which it may change, and the derive is how it writes them for a struct or an enum.
+Consequences for a user: a type that derives `Pun` itself conflicts, and the field types of a `pub`
+type must be as visible as it is (the derive names them in public associated types). Deriving `Pun`
+exposes no more than `#[flat]` did: a loader already made any value whose fields are valid from
+bytes.
 
 For a type `X`, `#[flat]` emits, inside `const _: () = { .. }`, the `Flat` impl (`Edit<'e, S>`,
 `REACH` (the least of the fields', left at the default without fields), `edit`, calling `fits`, and
 `store` and `shift`: see Mechanics), the constructors, the handle `__NearestEdit<'e, .., S>`, for
 the storage `S` of the region (`set`, `replace`, `update`, `pin`, `Handle`, a method per struct
 field returning the field's `Ref`, `as_mut` for enums, `Deref`, `DerefMut` under `for<'a> X: Copy`),
-a builder struct per variant with fields, and `X::project`; next to `X`, with its visibility,
-`XPin<'a>`, for a struct with fields `XInit<..>`, and for an enum with fields `XMut<'a, 'e, S>` (an
-item of the user's with one of those names is a duplicate definition).
+a builder struct per variant with fields, and for a type with fields `X::project`; next to `X`, with
+its visibility, for a type with fields `XPin<'a>`, for a struct with fields `XInit<..>`, and for an
+enum with fields `XMut<'a, 'e, S>` (an item of the user's with one of those names is a duplicate
+definition).
 
 - Constructors: `X::new(fields..)` for a struct; one function per variant with fields, in snake
   case. They return `impl Emit<X>` (see Building): `new` an `XInit` of its parameters, and the
@@ -513,10 +516,9 @@ item of the user's with one of those names is a duplicate definition).
   does: the same machine code (an `XInit` and `X::new` of the same fields compile to identical
   functions), and the same bytes (`init_structs_name_the_fields`). The names are the point: a
   struct of seven fields (`Function` of `examples/ir.rs`) reads as a literal.
-- Field methods are named after the field (`_0`, `_1`, .. for tuple fields), have its
-  visibility and return `&mut Edit<'e, FieldType>`. Names the code uses itself get a trailing
-  underscore: fields `set`, `replace`, `pin`, `update`; the constructor of a variant `Project`
-  is `project_`.
+- Field methods are named after the field (`_0`, `_1`, .. for tuple fields), have its visibility and
+  return the `Ref` of the field. Names the code uses itself get a trailing underscore: fields `set`,
+  `replace`, `pin`, `update`; the constructor of a variant `Project` is `project_`.
 - `#[flat(rename = "name")]` on a variant with fields names its constructor: not `project` and
   not another constructor's name; two variants whose constructors collide are an error until one
   is renamed. A unit variant, a field or the type take no `rename`.
@@ -614,7 +616,8 @@ The type of the field decides, so it may be written with an alias. The macro rea
 the text: a field written `T`, `Near<T>` or `Near<T, O>`, with `T` a type parameter, takes an
 `impl Emit<T>`, since the argument infers `T` only where the parameter names it. Rust does not find
 `T` from `<Near<T> as Flat>::Value` (E0283), so behind an alias, such as a field `Ptr<T>`, the call
-names the type: `X::<u64>::new(5)`.
+names the type: `X::<u64>::new(5)`. The parameter is then a builder of `T::Value`, so code generic
+over `T` bounds it by `Flat<Value = T>`.
 
 A list built from an iterator reserves its size hint's lower bound; if the iterator yields
 another count, the list keeps its real capacity (or grows) and the region holds it as it is.
@@ -624,9 +627,9 @@ another count, the list keeps its real capacity (or grows) and the region holds 
 One handle is usable at a time (I3). Where an edit only reads, writes plain data or assigns
 values without pointers, several places are borrowed together through `Pin`:
 
-- `pin(&mut self) -> Pin<&mut X>` (`Place::pin`, on every handle) borrows the handle, so
-  nothing grows the buffer while a pin, which holds an address, lives. Nothing is pushed, built
-  or moved through a pin.
+- `pin(&mut self) -> Pin<&mut X>` (`Place::pin`, on every `Edit`) borrows the handle, so nothing
+  grows the buffer while a pin, which holds an address, lives. Nothing is pushed, built or moved
+  through a pin.
 - `X::project(self: Pin<&mut X>) -> XPin<'_>`: a struct with the fields of `X`, or an enum with
   its variants, each field `Pin<&'a mut Field>`. `Near::as_pin_mut` pins a pointee,
   `Near::<[T]>::iter_pin_mut` the elements; `core` has
@@ -793,8 +796,8 @@ loaders of 0.8.1 accepted, whose results were those of 0.7.
   invalid, not bulk numbers: a large mapped table is ready at once.
 - The bytes hold the layout of the target, its values in the byte order of their types, and
   distances and lengths as their `Offset` writes them (native-endian for `i16`, `i32`, `i64`);
-  no header, no version in the bytes. A build with the same layout reads back what `as_bytes`
-  gave.
+  no header, no version in the bytes. A build with the same layout reads back what `as_bytes` gave
+  and `view` accepts.
 - With `serde`, a region serializes as its bytes (`serialize_bytes` of `as_bytes` if `view`
   accepts them, or else of a copy, `Region::new(&*r)`, and `ser::Error::custom` if `view` refuses
   the copy too), and deserializes through `from_bytes_in`
