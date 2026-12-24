@@ -60,7 +60,8 @@ jobs:
             id: benchmarks
             run: >-
               cargo bench --bench region -- --test &&
-              cargo run --example expr && cargo run --example passes && cargo run --example ir
+              cargo run --example expr && cargo run --example passes && cargo run --example ir &&
+              cargo run --example inline && cargo run --example gatt
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
