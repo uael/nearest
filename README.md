@@ -177,7 +177,7 @@ variant at its end keeps them all, as long as its size stays the same ([`view`][
 
 - [`#[flat]`][flat] makes a struct or an enum storable. Its page lists what it generates.
 - [`Near<T>`][Near] is a pointer, `Near<[T]>` a list and `Near<str>` a string. An
-  `Option<Near<T>>` is the size of a `Near<T>`.
+  `Option<Near<T>>` is the size of a `Near<T>`, and [`option`][option] builds one.
 - [`Offset`][Offset] is the integer that a `Near` holds. The default `i32` reaches 2 GiB, `i16`
   makes pointers of 2 bytes and `i64` pointers of 8. With the offsets and the numbers of a fixed
   byte order, the bytes are the same on every machine.
@@ -238,6 +238,7 @@ additional terms or conditions.
 [Storage]: https://docs.rs/nearest/latest/nearest/trait.Storage.html
 [Flat trait]: https://docs.rs/nearest/latest/nearest/trait.Flat.html
 [Emit]: https://docs.rs/nearest/latest/nearest/trait.Emit.html
+[option]: https://docs.rs/nearest/latest/nearest/fn.option.html
 [Handle]: https://docs.rs/nearest/latest/nearest/trait.Handle.html
 [puns]: https://docs.rs/puns
 [examples]: https://github.com/uael/nearest/tree/main/nearest/examples

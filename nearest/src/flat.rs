@@ -889,7 +889,8 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 /// | It writes | It is |
 /// |---|---|
 /// | any `T` | a `T`, a `&T` of any region, which is copied with what it points to, or an [`Old<'_, T>`](crate::Old), which moves |
-/// | `Near<T, O>`, `Option<Near<T, O>>` | [`Near::new(e)`](Near::new) |
+/// | `Near<T, O>` | [`Near::new(e)`](Near::new) |
+/// | `Option<Near<T, O>>` | `None`, or [`option(o)`](option) of an `Option` of a builder |
 /// | `Near<[T], O>` | an array, a tuple of up to 12 elements, `()`, a `&[T]`, or [`Near::from_iter(iter)`](Near::from_iter) |
 /// | `Near<str, O>` | a `&str` |
 /// | a `#[flat]` type | what its constructors return, or an `XInit { .. }` |
@@ -906,13 +907,13 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 /// # Examples
 ///
 /// ```
-/// use nearest::{Near, Region, flat};
+/// use nearest::{Near, Region, flat, option};
 ///
 /// #[flat]
 /// struct Doc { title: Near<str>, tags: Near<[u16]>, parent: Option<Near<Doc>> }
 ///
 /// let a = Region::new(Doc::new("a", [1, 2], None));
-/// let b = Region::new(Doc::new("b", &a.tags[..], Near::new(&*a)));
+/// let b = Region::new(Doc::new("b", &a.tags[..], option(Some(&*a))));
 /// assert_eq!(b.parent.as_ref().map(|p| &*p.title), Some("a"));
 /// assert_eq!(b.tags[..], [1, 2]);
 /// ```
@@ -922,7 +923,7 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
   message = "`{Self}` cannot be written as `{T}`",
   label = "not a value, a copy or a builder of `{T}`",
   note = "for a field `Near<X>`, a constructor takes what is written as an `X`",
-  note = "an optional pointer is written as `None` or `Near::new(..)`",
+  note = "an optional pointer is written as `None` or `option(Some(..))`",
   note = "a list is written as an array, a tuple, a slice or `Near::from_iter(..)`"
 )]
 pub unsafe trait Emit<T: Flat> {
@@ -981,13 +982,51 @@ unsafe impl<T: Flat, O: Offset, E: Emit<T>> Emit<Near<T, O>> for New<E> {
   }
 }
 
+/// Builder made by [`option`].
+struct Optional<E>(Option<E>);
+
 #[diagnostic::do_not_recommend]
-// SAFETY: `Some(near)` has the bytes of `near`.
-unsafe impl<T: Flat, O: Offset, E: Emit<T>> Emit<Option<Near<T, O>>> for New<E> {
+// SAFETY: writes the pointer of a `Some`, which has the bytes of its `Near`, or a `None`.
+unsafe impl<T: Flat, O: Offset, E: Emit<T>> Emit<Option<Near<T, O>>> for Optional<E> {
   unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
     // SAFETY: forwarded.
-    unsafe { Emit::<Near<T, O>>::emit(self, sink, at) }
+    unsafe {
+      match self.0 {
+        Some(value) => Emit::<Near<T, O>>::emit(New(value), sink, at),
+        None => None::<Near<T, O>>.emit(sink, at),
+      }
+    }
   }
+}
+
+/// Returns the builder of an optional pointer, from an `Option` of a builder of its pointee.
+///
+/// The `Option` can be known only at run time, such as what [`take`](crate::Place::take) returns. A
+/// `None` that is known when compiling is written as it is.
+///
+/// # Examples
+///
+/// ```
+/// use nearest::{Near, Region, flat, option};
+///
+/// #[flat]
+/// struct Node { value: u32, next: Option<Near<Node>> }
+///
+/// let two = Node::new(2, option(Some(Node::new(3, None))));
+/// let mut r = Region::new(Node::new(1, option(Some(two))));
+/// // Takes the second node out. What follows it, if anything, takes its place.
+/// let n = r.edit();
+/// let rest = n.next().as_mut().and_then(|two| two.next().take());
+/// n.next().set(option(rest));
+/// let next = r.next.as_ref().unwrap();
+/// assert_eq!((next.value, next.next.is_none()), (3, true));
+/// ```
+// It is a function, and not an `Emit` for the `Option` of a builder, which would leave the type of a
+// plain `None` open.
+pub const fn option<T: Flat, O: Offset>(
+  value: Option<impl Emit<T>>,
+) -> impl Emit<Option<Near<T, O>>> {
+  Optional(value)
 }
 
 // SAFETY: copies the text.

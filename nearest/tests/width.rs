@@ -9,7 +9,7 @@ use std::{
 };
 
 use nearest::{
-  Edit, Error, Near, Offset, Region, Word, flat,
+  Edit, Error, Near, Offset, Region, Word, flat, option,
   puns::{Error::Validity, Pun, layout::Endian, num},
 };
 
@@ -60,7 +60,7 @@ fn tree<O: Offset>() -> Region<Tree<O>> {
     1,
     "root",
     (leaf(2, "a"), Tree::new(3, "b", [leaf(4, "c")], None)),
-    Near::new(leaf(5, "next")),
+    option(Some(leaf(5, "next"))),
   ))
 }
 
@@ -181,7 +181,7 @@ fn edit<O: Offset>() {
   t.kids().insert(0, c);
   t.kids().swap(0, 3);
   let next = t.next().take().unwrap();
-  t.kids().at(0).next().set(Near::new(next));
+  t.kids().at(0).next().set(option(Some(next)));
   t.kids().at(0).update(|old| Tree::new(7, "wrapped", [old], None));
   t.next().insert(leaf(8, "new")).name().update(|s| s);
   assert_eq!(t.kids().try_at(9).map(|k| k.id), None);

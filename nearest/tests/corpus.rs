@@ -17,7 +17,7 @@
 use std::{fmt::Write as _, hash::Hasher};
 
 use nearest::{
-  Error, Flat, Near, Offset, Region, flat,
+  Error, Flat, Near, Offset, Region, flat, option,
   puns::{
     Error::Validity,
     num::{i16be, i32le, i64le, u8c, u8in, u16bec, u16le, u32le, u64lec},
@@ -140,7 +140,7 @@ fn expr<O: Offset>(rng: &mut Rng, depth: usize) -> Region<Expr<O>> {
       let args: Vec<_> = (0..rng.below(4)).map(|_| expr(rng, depth - 1)).collect();
       Region::new(Expr::call(name(rng), Near::from_iter(args.iter().map(|a| &**a))))
     }
-    3 => Region::new(Expr::cond(Near::new(&*expr(rng, depth - 1)), 'x')),
+    3 => Region::new(Expr::cond(option(Some(&*expr(rng, depth - 1))), 'x')),
     _ => expr(rng, 0),
   }
 }
@@ -157,7 +157,7 @@ fn dir<O: Offset>(rng: &mut Rng, depth: usize) -> Region<Dir<O>> {
   let entries = || Near::from_iter(entries.iter().map(|e| &**e));
   parent.as_ref().map_or_else(
     || Region::new(Dir::new(size, flags, entries(), None)),
-    |parent| Region::new(Dir::new(size, flags, entries(), Near::new(&**parent))),
+    |parent| Region::new(Dir::new(size, flags, entries(), option(Some(&**parent)))),
   )
 }
 
@@ -366,7 +366,7 @@ fn rules_are_checked_at_load() {
     4,
     2,
     [span(1, 2), span(3, 3)],
-    Near::new(Checked::new(3, 0, 0, (), None)),
+    option(Some(Checked::new(3, 0, 0, (), None))),
   ));
   let image = r.as_bytes().unwrap().to_vec();
   assert_eq!(Region::<Checked>::from_bytes(&image).as_deref(), Ok(&*r));

@@ -1,6 +1,6 @@
 //! The valid counterparts of the programs in `compile-fail/`.
 #![allow(non_camel_case_types)]
-use nearest::{Edit, Near, Region, flat};
+use nearest::{Edit, Near, Region, flat, option};
 
 #[flat]
 enum Expr { Lit(i64), Neg(Near<Expr>), Add(Near<Expr>, Near<Expr>) }
@@ -103,7 +103,7 @@ fn main() {
   *b.edit().id() = 1;
   b.edit().insts().push(Inst::new(5, ()));
   let _ = Region::new(A::new(1));
-  let _ = Region::new(S::new(Near::new(1)));
+  let _ = Region::new(S::new(option(Some(1))));
   let mut n = Region::new(Named::value(Named::r#ref(1, 2)));
   if let NamedMut::Value(v) = n.edit().as_mut() {
     v.set(Named::edit(3));
