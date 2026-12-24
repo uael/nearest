@@ -9,7 +9,7 @@ use core::{
 use crate::{
   Emit, Flat, Near, Offset, Storage,
   flat::{
-    AsSelf, Bump, List, Sink, aim, detach, fits, fits_behind, move_elems, relocate, stash, unstash,
+    AsSelf, Bump, List, Sink, aim, bring, detach, fits, fits_behind, move_elems, relocate, swap,
     write_copy,
   },
 };
@@ -28,6 +28,12 @@ use crate::{
 /// | `Near<[T], O>` | `[T]`, which it also writes if `T` is plain data | `push`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at` |
 /// | `Near<str, O>` | `str` | |
 /// | `Option<Near<T, O>>` | the `Option` | `as_mut`, `insert`, `take` |
+///
+/// # Panics
+///
+/// An edit that needs more bytes than the region can have panics, and leaves the value as it was:
+/// past what the pointers of the root reach, or past what a storage of a fixed size holds. A value
+/// that leaves its place needs bytes of its own, so `replace`, `update` and `remove` need more too.
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -183,7 +189,9 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
   /// assert_eq!((&*r.name, &r.args[..]), ("main", &[5, 6, 7][..]));
   /// assert_eq!(r.next.as_ref().map(|next| &*next.name), Some("g"));
   /// ```
-  // The old bytes wait on the stack and come back if writing unwinds.
+  // The old bytes wait on the stack and come back if writing unwinds. They are copied as bytes into
+  // `old`, which does not move until they are back: a `MaybeUninit<T>` that moves loses those of the
+  // padding.
   pub fn set(&mut self, value: impl Emit<T>) {
     /// Puts the old bytes back.
     struct Restore<T, S: Storage> {
@@ -195,16 +203,19 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
       fn drop(&mut self) {
         // SAFETY: the place still holds a `T`'s room; the old bytes are a valid `T` there.
         unsafe {
-          let place = Bump::ptr(self.buf).add(self.at).cast::<MaybeUninit<T>>();
-          place.write(ptr::read(&raw const self.old));
+          let place = Bump::ptr(self.buf).add(self.at);
+          ptr::copy_nonoverlapping(self.old.as_ptr().cast::<u8>(), place, size_of::<T>());
         }
       }
     }
     fits::<T>();
     let (buf, at) = (self.buf(), self.position());
-    // SAFETY: the place holds a `T`.
-    let old = unsafe { Bump::ptr(buf).add(at).cast::<MaybeUninit<T>>().read() };
-    let restore = Restore { buf, at, old };
+    let mut restore = Restore { buf, at, old: MaybeUninit::<T>::uninit() };
+    // SAFETY: the place holds a `T`, whose bytes `old` has room for.
+    unsafe {
+      let old = restore.old.as_mut_ptr().cast::<u8>();
+      ptr::copy_nonoverlapping(Bump::ptr(buf).add(at), old, size_of::<T>());
+    }
     // SAFETY: `at` holds a `T`, which the new one replaces.
     unsafe { value.emit(&mut Sink::new(buf), at) };
     mem::forget(restore);
@@ -510,7 +521,8 @@ pub struct Old<
 // SAFETY: in its own region the value moves: its bytes are copied with re-aimed pointers, and
 // nothing else owns its pointees (I4, I5). Anywhere else it is a deep copy from its own region,
 // which is borrowed for `'e` and where nothing writes over it (I5). The sink is of its own region
-// if it is at the address of that region's `Bump`, which no other `Bump` shares.
+// if it is at the address of that region's `Bump`, which no other `Bump` shares. While the copy
+// runs the code of the other storage, `hold` keeps the bytes that it reads where they are.
 unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
   unsafe fn emit<Z: Storage>(self, sink: &mut Sink<Z>, at: usize) {
     // SAFETY: `at` is allocated for a `T`; `buf` is live while `'_` is.
@@ -518,6 +530,7 @@ unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
       if ptr::addr_eq(self.buf, sink.buf()) {
         relocate::<T, Z>(sink.buf(), self.at, at);
       } else {
+        let _held = Bump::hold(self.buf);
         write_copy(&*Bump::ptr(self.buf).add(self.at).cast::<T>(), sink, at);
       }
     }
@@ -604,14 +617,11 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
     let len = self.len();
     assert!(index <= len, "insertion index (is {index}) should be <= len (is {len})");
     let (buf, list) = self.stage(value);
-    let (staged, at) = (list.elem::<T>(len), list.elem::<T>(index));
-    // SAFETY: the new element is complete at `staged`; the elements from `index` move up by
-    // one into the room it leaves, then it moves to `index`, and only then is the length
-    // written. Moves cannot panic.
+    let at = list.elem::<T>(index);
+    // SAFETY: the new element is complete after the last one; it moves to `index`, before those
+    // from there on, and only then is the length written. Moves cannot panic.
     unsafe {
-      let v = stash::<T, S>(buf, staged);
-      move_elems::<T, S>(buf, at, list.elem::<T>(index + 1), len - index);
-      unstash(buf, &v, staged, at);
+      bring::<T, S>(buf, at, len - index);
       Self::set_len(buf, &list, len + 1);
       T::reference(T::edit(buf, at))
     }
@@ -620,7 +630,7 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
   /// Removes the element at `index` and returns it, moving the later elements down.
   ///
   /// # Panics
-  /// If `index >= len`.
+  /// If `index >= len`, or if the region cannot grow by one element, which holds the one returned.
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -668,13 +678,8 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
     let len = list.len;
     assert!(a < len && b < len, "swap indices (are {a} and {b}) should be < len (is {len})");
     if a != b {
-      let (pa, pb) = (list.elem::<T>(a), list.elem::<T>(b));
-      // SAFETY: both elements are valid; `a` is read first, then each takes the other's place.
-      unsafe {
-        let v = stash::<T, S>(buf, pa);
-        relocate::<T, S>(buf, pb, pa);
-        unstash(buf, &v, pa, pb);
-      }
+      // SAFETY: both elements are valid, and two elements do not overlap.
+      unsafe { swap::<T, S>(buf, list.elem::<T>(a), list.elem::<T>(b)) };
     }
   }
 

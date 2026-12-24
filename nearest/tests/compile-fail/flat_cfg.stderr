@@ -1,0 +1,11 @@
+error: `#[flat]` reads a type before the compiler applies `cfg`, so its fields and variants cannot have one: write the whole type once for each `cfg`
+ --> tests/compile-fail/flat_cfg.rs:5:13
+  |
+5 | enum E { A, #[cfg(any())] B }
+  |             ^^^^^^^^^^^^^
+
+error: `#[flat]` reads a type before the compiler applies `cfg`, so its fields and variants cannot have one: write the whole type once for each `cfg`
+ --> tests/compile-fail/flat_cfg.rs:8:19
+  |
+8 | struct S { a: u8, #[cfg(any())] b: u8 }
+  |                   ^^^^^^^^^^^^^

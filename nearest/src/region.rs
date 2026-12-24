@@ -169,7 +169,8 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// If the region would exceed its limit, or the storage does not give the bytes.
   pub fn reserve(&mut self, bytes: usize) {
     let end = self.bump.len().saturating_add(bytes);
-    self.bump.grow(end, end);
+    // SAFETY: the region is borrowed for the call, and nothing else borrows it.
+    unsafe { Bump::grow(&raw mut self.bump, end, end) };
   }
 
   /// The bytes in use, borrowed: the value, what it reaches, and what edits left behind. `None`

@@ -1,6 +1,6 @@
 use core::{
   marker::PhantomData,
-  mem::{MaybeUninit, needs_drop},
+  mem::{MaybeUninit, needs_drop, offset_of},
   num::NonZero,
   ptr, slice,
 };
@@ -74,6 +74,42 @@ pub const fn fits_behind<T: Flat, O: Offset>() {
   };
 }
 
+/// Checks that the enum `T`, which has fields, has the `N` variants that `#[flat]` read, with the
+/// tags 0, 1, .. that it writes.
+///
+/// The attribute sees the variants as they are written, and a `cfg` or another attribute may change
+/// them after it. The derive of `puns` proves on a value of each variant, made by its name, that
+/// these tags are those of the type that the compiler has.
+pub const fn numbered<T: Pun, const N: usize>() {
+  const {
+    let mut i = 0;
+    while i < N {
+      assert!(
+        T::LAYOUT.variant_tag(i) == i as u128,
+        "`#[flat]` numbers the variants of an enum in order, and another attribute changed that"
+      );
+      i += 1;
+    }
+  };
+}
+
+/// Checks that the enum `T`, which has no fields, is one byte: its tag, which `#[flat]` writes as a
+/// `u8`.
+pub const fn byte_tag<T>() {
+  const {
+    assert!(
+      size_of::<T>() == 1,
+      "a `#[flat]` enum without fields is one byte, and another attribute changed its `repr`"
+    );
+  };
+}
+
+/// The offset of a field of a variant of the enum `T`, in the type that the compiler has.
+#[must_use]
+pub const fn variant_offset<T: Pun>(variant: usize, field: usize) -> usize {
+  T::LAYOUT.variant_field(variant, field).offset()
+}
+
 /// The bytes of a region and what the region knows of them, without the type of its root: what
 /// handles, builders and moved values reach.
 ///
@@ -83,6 +119,9 @@ pub const fn fits_behind<T: Flat, O: Offset>() {
 /// Invariants, also while unwinding: `len <= cap <= max`, and `cap` is at most the bytes of the
 /// storage, so every distance fits every pointer of the region; the bytes in `[len, cap)` are
 /// zero, and those past `cap` anything.
+// In the order written, so that a storage that holds a region holds its `Bump` at another address
+// than its own: the address of a `Bump` says which region it is (`Old::emit`).
+#[repr(C)]
 pub struct Bump<S> {
   /// The address of this `Bump`, written by `Bump::bind` where the region is, before every
   /// edit. Every access of an edit goes through it, so that all of them have the provenance of the
@@ -102,7 +141,19 @@ pub struct Bump<S> {
   /// the padding of its value as uninitialized: handing out a `&mut` that reaches a type with
   /// padding clears it (`Place::handed`).
   pub(crate) init: bool,
+  /// The storage grows, or a value of the region is copied into another one (see [`Bump::hold`]).
+  busy: bool,
   storage: S,
+}
+
+/// The one use of a storage that [`Bump::hold`] allows, until it drops.
+pub struct Held<S>(*mut Bump<S>);
+
+impl<S> Drop for Held<S> {
+  fn drop(&mut self) {
+    // SAFETY: the `Bump` lives as long as this, per `hold`.
+    unsafe { (*self.0).busy = false }
+  }
 }
 
 // SAFETY: `me` is the address of the `Bump` itself, used while the region is borrowed mutably; a
@@ -115,7 +166,8 @@ impl<S: Storage> Bump<S> {
   /// No bytes in use in `storage`, for a region of at most `max` bytes, a multiple of [`ALIGN`]
   /// that every distance fits.
   pub(crate) const fn new(storage: S, max: usize) -> Self {
-    Self { me: ptr::null(), len: 0, cap: 0, max, loaded: 0, init: true, storage }
+    const { assert!(offset_of!(Self, storage) != 0, "a `Bump` in the storage has its address") };
+    Self { me: ptr::null(), len: 0, cap: 0, max, loaded: 0, init: true, busy: false, storage }
   }
 
   /// A region of at most `max` bytes in `storage` holding a copy of the `len` bytes at `src`, its
@@ -125,7 +177,8 @@ impl<S: Storage> Bump<S> {
   /// `src` is valid for reading `len` bytes, outside `storage`, and `len <= max`.
   pub(crate) unsafe fn copy_of(storage: S, max: usize, src: *const u8, len: usize) -> Option<Self> {
     let mut bump = Self::new(storage, max);
-    if !bump.have(len, len) {
+    // SAFETY: `bump` lives, and nothing borrows it.
+    if !unsafe { Self::have(&raw mut bump, len, len) } {
       return None;
     }
     // SAFETY: the storage holds at least `len` bytes, and `src` is not in it.
@@ -163,28 +216,63 @@ impl<S: Storage> Bump<S> {
 
   /// `size` zeroed bytes (bytes past `len` are never written) whose byte `inset` is aligned to
   /// `align`; returns their position.
+  ///
+  /// This and what it calls take a pointer, not a `&mut self`: the code of a storage runs while it
+  /// grows, and an [`Old`](crate::Old) that it holds reads the `Bump` then.
+  ///
+  /// # Safety
+  /// `this` points to a live `Bump`, which nothing borrows.
   #[inline]
-  pub(crate) fn alloc(&mut self, size: usize, align: usize, inset: usize) -> usize {
-    let at = align_up(self.len + inset, align) - inset;
-    let end = at.saturating_add(size);
-    if end > self.cap {
-      self.extend(end);
+  pub(crate) unsafe fn alloc(this: *mut Self, size: usize, align: usize, inset: usize) -> usize {
+    // SAFETY: per the caller; each access ends with its statement.
+    unsafe {
+      let at = align_up((*this).len + inset, align) - inset;
+      let end = at.saturating_add(size);
+      if end > (*this).cap {
+        Self::extend(this, end);
+      }
+      (*this).len = end;
+      at
     }
-    self.len = end;
-    at
+  }
+
+  /// Keeps the storage for one use, until the guard drops: to grow, or to be read while a value of
+  /// the region is copied into another one. Both run the code of a storage or of an allocator,
+  /// and safe code there may hold a handle or an [`Old`](crate::Old) of this very region: the
+  /// growth would move the bytes under the copy, and the copy would read a storage that is
+  /// borrowed.
+  ///
+  /// # Panics
+  /// If the storage is in use.
+  ///
+  /// # Safety
+  /// `this` points to a `Bump` that lives as long as the guard.
+  pub(crate) unsafe fn hold(this: *mut Self) -> Held<S> {
+    // SAFETY: per the caller.
+    unsafe {
+      assert!(!(*this).busy, "a storage or an allocator used a region that waits for it");
+      (*this).busy = true;
+    }
+    Held(this)
   }
 
   /// Makes `end` bytes available: zeroes the bytes past `cap`, twice as many as are in use and at
   /// least 64, asking the storage for more first if it holds fewer than `end`. Anything past the
   /// limit, or past what the storage gives, panics here, before anything changes.
+  ///
+  /// # Safety
+  /// As for [`alloc`](Self::alloc).
   #[cold]
-  fn extend(&mut self, end: usize) {
-    let want = end.max(self.cap.saturating_mul(2)).max(64);
-    self.grow(end, want);
-    let to = want.min(self.max).min(self.room());
-    // SAFETY: `cap <= to`, within the bytes of the storage, reached through `self`.
-    unsafe { Self::ptr(&raw mut *self).add(self.cap).write_bytes(0, to - self.cap) };
-    self.cap = to;
+  unsafe fn extend(this: *mut Self, end: usize) {
+    // SAFETY: per the caller; `cap <= to`, within the bytes of the storage.
+    unsafe {
+      let cap = (*this).cap;
+      let want = end.max(cap.saturating_mul(2)).max(64);
+      Self::grow(this, end, want);
+      let to = want.min((*this).max).min(Self::room(this));
+      Self::ptr(this).add(cap).write_bytes(0, to - cap);
+      (*this).cap = to;
+    }
   }
 
   /// Makes the storage hold at least `end` bytes, asking it for `want`, at most the limit, or for
@@ -193,37 +281,62 @@ impl<S: Storage> Bump<S> {
   ///
   /// # Panics
   /// If `end` is past the limit, or the storage does not give the bytes; nothing changes then.
-  pub(crate) fn grow(&mut self, end: usize, want: usize) {
-    assert!(end <= self.max, "region exceeds what its pointers reach");
-    assert!(self.have(end, want), "region exceeds what its storage gives");
+  ///
+  /// # Safety
+  /// As for [`alloc`](Self::alloc).
+  pub(crate) unsafe fn grow(this: *mut Self, end: usize, want: usize) {
+    // SAFETY: per the caller.
+    unsafe {
+      assert!(end <= (*this).max, "region exceeds what its pointers reach");
+      assert!(Self::have(this, end, want), "region exceeds what its storage gives");
+    }
   }
 
   /// [`grow`](Self::grow) without the panics: whether the storage holds the bytes, as its
   /// `bytes` says. A storage that holds `end` bytes is not asked for more: `reserve` made them
   /// room.
-  fn have(&mut self, end: usize, want: usize) -> bool {
-    // Not `clamp`: a limit below 64 (an `Offset` of the user's) is not a reason to panic.
-    let want = want.min(self.max);
-    if self.room() < end {
-      self.storage.grow(want);
+  ///
+  /// # Safety
+  /// As for [`alloc`](Self::alloc).
+  unsafe fn have(this: *mut Self, end: usize, want: usize) -> bool {
+    // SAFETY: per the caller; only the storage is borrowed while it grows.
+    unsafe {
+      if Self::room(this) < end {
+        let _held = Self::hold(this);
+        // Not `clamp`: a limit below 64 (an `Offset` of the user's) is not a reason to panic.
+        let want = want.min((*this).max);
+        (*this).storage.grow(want);
+        if Self::room(this) < end && end < want {
+          (*this).storage.grow(end);
+        }
+      }
+      Self::room(this) >= end
     }
-    if self.room() < end && end < want {
-      self.storage.grow(end);
-    }
-    self.room() >= end
   }
 
   /// The bytes that the storage holds.
-  fn room(&self) -> usize {
-    // SAFETY: as for `base`.
-    unsafe { S::bytes(&raw const self.storage).len() }
+  ///
+  /// # Safety
+  /// `this` points to a live `Bump`.
+  unsafe fn room(this: *const Self) -> usize {
+    // SAFETY: per the caller.
+    unsafe { S::bytes(&raw const (*this).storage).len() }
   }
 }
 
 impl<S: Storage + Clone> Clone for Bump<S> {
   fn clone(&self) -> Self {
     let Self { len, cap, max, loaded, init, .. } = *self;
-    Self { me: ptr::null(), len, cap, max, loaded, init, storage: self.storage.clone() }
+    Self {
+      me: ptr::null(),
+      len,
+      cap,
+      max,
+      loaded,
+      init,
+      busy: false,
+      storage: self.storage.clone(),
+    }
   }
 }
 
@@ -249,7 +362,7 @@ impl<S: Storage> Sink<S> {
   #[inline]
   pub(crate) fn alloc(&mut self, size: usize, align: usize) -> usize {
     // SAFETY: `buf` is live per `new`, and this reborrow ends with the statement.
-    unsafe { (*self.buf).alloc(size, align, 0) }
+    unsafe { Bump::alloc(self.buf, size, align, 0) }
   }
 
   /// # Safety
@@ -459,38 +572,33 @@ unsafe fn shift<T: Flat, S: Storage>(buf: *mut Bump<S>, at: usize, n: usize, d: 
   }
 }
 
-/// The bytes of the `T` at `at`, kept aside (initialized where they are: the buffer is).
+/// Swaps the `T`s at `a` and `b`, their pointers re-aimed. The bytes are swapped, not values of
+/// `T`, which would lose those of the padding.
 ///
 /// # Safety
-/// A `T` is at `at` in `buf`.
-pub unsafe fn stash<T: Flat, S: Storage>(buf: *mut Bump<S>, at: usize) -> MaybeUninit<T> {
-  let mut kept = MaybeUninit::<T>::uninit();
-  // SAFETY: per the caller; the bytes are copied, not read as a `T`, so they stay what they are.
+/// A `T` is at `a` and one at `b` in `buf`, and they do not overlap.
+pub unsafe fn swap<T: Flat, S: Storage>(buf: *mut Bump<S>, a: usize, b: usize) {
+  // SAFETY: per the caller; the pointees of both stay where they are.
   unsafe {
-    ptr::copy_nonoverlapping(
-      Bump::ptr(buf).add(at),
-      kept.as_mut_ptr().cast::<u8>(),
-      size_of::<T>(),
-    );
+    let p = Bump::ptr(buf);
+    ptr::swap_nonoverlapping(p.add(a), p.add(b), size_of::<T>());
+    shift::<T, _>(buf, a, 1, distance(a, b));
+    shift::<T, _>(buf, b, 1, distance(b, a));
   }
-  kept
 }
 
-/// Writes at `to` the `T` that `stash` took from `from`, re-aiming its pointers.
+/// Moves the `T` that follows the `n` ones at `at` before them, by their bytes as `swap` does.
 ///
 /// # Safety
-/// `kept` is the stash of a `T` at `from` in `buf`, whose pointees have not moved, and `to` is
-/// allocated for a `T`.
-pub unsafe fn unstash<T: Flat, S: Storage>(
-  buf: *mut Bump<S>,
-  kept: &MaybeUninit<T>,
-  from: usize,
-  to: usize,
-) {
-  // SAFETY: per the caller.
+/// `n + 1` values of `T` are at `at` in `buf`.
+pub unsafe fn bring<T: Flat, S: Storage>(buf: *mut Bump<S>, at: usize, n: usize) {
+  let size = size_of::<T>();
+  // SAFETY: per the caller; the pointees stay where they are.
   unsafe {
-    ptr::copy_nonoverlapping(kept.as_ptr().cast::<u8>(), Bump::ptr(buf).add(to), size_of::<T>());
-    shift::<T, _>(buf, to, 1, distance(to, from));
+    let first = Bump::ptr(buf).add(at).cast::<MaybeUninit<u8>>();
+    slice::from_raw_parts_mut(first, (n + 1) * size).rotate_right(size);
+    shift::<T, _>(buf, at, 1, distance(at, at + n * size));
+    shift::<T, _>(buf, at + size, n, distance(at + size, at));
   }
 }
 
@@ -510,7 +618,7 @@ pub unsafe fn relocate<T: Flat, S: Storage>(buf: *mut Bump<S>, from: usize, to: 
 pub unsafe fn detach<T: Flat, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize {
   // SAFETY: per the caller; the fresh bytes are allocated before anything is read.
   unsafe {
-    let kept = (*buf).alloc(size_of::<T>(), align_of::<T>(), 0);
+    let kept = Bump::alloc(buf, size_of::<T>(), align_of::<T>(), 0);
     relocate::<T, _>(buf, at, kept);
     kept
   }
@@ -915,7 +1023,7 @@ impl<O: Offset> List<O> {
     // then the header was just allocated, and `cap` fits an `O` because the block is within the
     // region.
     let start = unsafe {
-      let start = (*sink.buf).alloc(bytes, align, header);
+      let start = Bump::alloc(sink.buf, bytes, align, header);
       sink.write_len::<O>(start, cap);
       start
     };

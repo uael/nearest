@@ -2407,3 +2407,34 @@ fn a_region_is_aligned_to_8() {
   let copy = region(&*r);
   assert_eq!(nearest::view::<Lst<Word>>(copy.as_bytes().unwrap()).map(|l| l.items.len()), Ok(9));
 }
+
+/// An edit keeps the bytes of padding, which `as_bytes` gives: elements that move, and an old value
+/// that comes back, are copied as bytes. Under Miri, reading one that a copy lost is an error.
+#[test]
+fn edits_keep_the_bytes_of_padding() {
+  fn padding(r: &Region<Block>) -> Vec<u8> {
+    let (bytes, root) = (r.as_bytes().unwrap(), std::ptr::from_ref::<Block>(r).addr());
+    let of = |inst: &Inst| {
+      let at = std::ptr::from_ref(inst).addr() - root;
+      bytes[at + size_of::<u8>()..at + std::mem::offset_of!(Inst, args)].to_vec()
+    };
+    r.insts.iter().flat_map(of).collect()
+  }
+  let edits: [fn(&mut Region<Block>); 3] = [
+    |r| r.edit().insts().swap(0, 1),
+    |r| {
+      r.edit().insts().insert(0, Inst::new(3, ()));
+    },
+    |r| {
+      let args = (0..3).map(|i| if i < 2 { i } else { panic!("the list ends here") });
+      fails(|| r.edit().insts().at(0).set(Inst::new(9, Near::from_iter(args))));
+    },
+  ];
+  let after = edits.map(|edit| {
+    let mut r = region(Block::new(0, [Inst::new(1, [10]), Inst::new(2, [20])], None));
+    edit(&mut r);
+    (ops(&r), padding(&r))
+  });
+  let zeros = |n| vec![0; n * (std::mem::offset_of!(Inst, args) - size_of::<u8>())];
+  assert_eq!(after, [(vec![2, 1], zeros(2)), (vec![3, 1, 2], zeros(3)), (vec![1, 2], zeros(2))]);
+}

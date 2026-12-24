@@ -130,12 +130,6 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 /// #[repr(transparent)]
 /// struct NonZeroSmall(NonZero<i32>);
 ///
-/// impl From<NonZeroSmall> for Small {
-///   fn from(n: NonZeroSmall) -> Self {
-///     Small(n.0.get())
-///   }
-/// }
-///
 /// // SAFETY: `Small` is an `i32`, as its layout says, which `to_isize` reads and `from_isize`
 /// // writes; `NonZeroSmall` is the same bytes when not zero, a `NonZero<i32>`, so the integer 0 is
 /// // the zero bytes, which are `None` for `Option<NonZeroSmall>`. `from_isize` is called within
@@ -183,12 +177,6 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 /// #[pun(crate = nearest::puns)]
 /// #[repr(transparent)]
 /// struct NonZeroSmallLe(NonZero<i32le>);
-///
-/// impl From<NonZeroSmallLe> for SmallLe {
-///   fn from(n: NonZeroSmallLe) -> Self {
-///     SmallLe(n.0.into())
-///   }
-/// }
 ///
 /// // SAFETY: `SmallLe` is an `i32le`, as its layout says, which `to_isize` reads and `from_isize`
 /// // writes; `NonZeroSmallLe` is the `NonZero` of an `i32le`, the same bytes when not zero, so the
@@ -238,9 +226,9 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 ///   `-LIMIT` to `LIMIT`; so `from_isize(0)` is all zero bytes.
 /// - **`NonZero`** is `Self` without zero: its valid values are the bit patterns of `Self` other
 ///   than all zero bytes, its layout is the integer of `Self` without zero (the same byte order
-///   and sign), it has the size and the alignment of `Self`, `Option<Self::NonZero>` has the size
-///   of `Self` with `None` all zero bytes (as for a `#[repr(transparent)]` wrapper of a
-///   [`core::num::NonZero`]), and `Into<Self>` keeps the bytes.
+///   and sign), it has the size and the alignment of `Self`, and `Option<Self::NonZero>` has the
+///   size of `Self` with `None` all zero bytes (as for a `#[repr(transparent)]` wrapper of a
+///   [`core::num::NonZero`]).
 /// - **Plain functions.** `from_isize` and `to_isize` depend only on their argument, never panic
 ///   (`from_isize` is only called within `LIMIT`), and do nothing else.
 ///
@@ -250,7 +238,7 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 pub unsafe trait Offset: Flat + Copy + fmt::Debug + Eq + Ord + Hash {
   /// The stored form: a `Self` that is not zero, whose layout as a [`Pun`] type is what `puns`
   /// checks and reads of the offset of a `Near`.
-  type NonZero: Copy + Pun + Into<Self> + Send + Sync + UnwindSafe + RefUnwindSafe;
+  type NonZero: Copy + Pun + Send + Sync + UnwindSafe + RefUnwindSafe;
   /// The largest region whose distances and lengths fit, a multiple of 8, whatever the target.
   /// By default, the largest multiple of 8 that a signed integer of the size of `Self` holds.
   const LIMIT: u64 = (1 << (8 * size_of::<Self>() - 1)) - 8;
@@ -315,8 +303,7 @@ macro_rules! fixed {
     // - `NonZero` is the `puns::num::NonZero` of the offset: its bytes, of its size and its
     //   alignment (1), valid for every bit pattern but zeros, read as the integer of the byte
     //   order of the offset, as its layout says; `Option` of it has its size (a `const` assertion
-    //   of `offset`, where a region uses it), so `None` is the only bit pattern left, zeros. Its
-    //   `From` keeps the bytes;
+    //   of `offset`, where a region uses it), so `None` is the only bit pattern left, zeros;
     // - `from_isize` and `to_isize` are conversions between integers.
     #[expect(clippy::cast_possible_truncation, reason = "values within a region fit both")]
     unsafe impl Offset for $name {

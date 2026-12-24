@@ -13,6 +13,35 @@ use nearest::{
 };
 
 // -------------------------------------------------------------------------------------------------
+// Enums without fields
+
+/// Only its type names the constant.
+#[flat]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side<const N: usize> {
+  Left,
+  Right(),
+}
+
+#[flat]
+#[derive(Debug, PartialEq, Eq)]
+struct Door {
+  side: Side<3>,
+  name: Near<str>,
+}
+
+#[test]
+fn an_enum_without_fields_is_its_tag() {
+  let mut r = Region::new(Door::new(Side::Right(), "front"));
+  let copy = Region::new(&*r);
+  r.edit().side().set(Side::Left);
+  assert_eq!(
+    [&*r, &*copy].map(|d| (d.side, &*d.name)),
+    [(Side::Left, "front"), (Side::Right(), "front")]
+  );
+}
+
+// -------------------------------------------------------------------------------------------------
 // Generic types
 
 /// Two generic types that hold each other: the bounds that the derive of `Pun` would find go round

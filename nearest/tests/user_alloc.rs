@@ -5,11 +5,12 @@
 
 use std::{
   alloc::{AllocError, Allocator, Global, Layout},
+  cell::Cell,
   mem::MaybeUninit,
   ptr::NonNull,
 };
 
-use nearest::Error;
+use nearest::{Error, Old};
 
 /// The global allocator, but a block that grows always moves to a new one (as the provided
 /// `grow` of `Allocator` does), and new bytes hold `0xa5`, not zeros: the region zeroes what its
@@ -219,4 +220,85 @@ fn reserve_keeps_the_bytes_where_they_are() {
     }
     assert_eq!(root(&*r), at);
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The code of a storage
+
+/// An array that runs some code when it is asked for more bytes, which it does not give.
+struct Hooked<'x> {
+  words: [MaybeUninit<nearest::Word>; 16],
+  run: &'x dyn Fn(),
+}
+
+impl<'x> Hooked<'x> {
+  fn new(run: &'x dyn Fn()) -> Self {
+    Self { words: [MaybeUninit::uninit(); 16], run }
+  }
+}
+
+// SAFETY: the bytes are those of an array, which is a storage.
+unsafe impl nearest::Storage for Hooked<'_> {
+  unsafe fn bytes(this: *const Self) -> NonNull<[u8]> {
+    // SAFETY: per the caller.
+    unsafe { nearest::Storage::bytes(&raw const (*this).words) }
+  }
+  fn grow(&mut self, _: usize) {
+    (self.run)();
+  }
+}
+
+#[flat]
+#[derive(Debug, PartialEq)]
+struct Log {
+  names: Near<[Near<str>]>,
+  lines: Near<[u64]>,
+}
+
+/// The code of a storage may hold a handle of the region that a value is copied from. The copy reads
+/// the bytes of that region, so an edit that would move them panics.
+#[test]
+fn a_region_does_not_grow_while_a_value_of_it_is_copied() {
+  let long = "a".repeat(100);
+  let mut r = region(Log::new([&*long, &*long], ()));
+  let e = r.edit();
+  let names = e.names().replace(());
+  let lines = Cell::new(Some(e.lines()));
+  let push = || {
+    if let Some(lines) = lines.take() {
+      for i in 0..1000 {
+        lines.push(i);
+      }
+    }
+  };
+  fails(|| {
+    let _ = nearest::Region::<Near<[Near<str>]>, _>::new_in(names, Hooked::new(&push));
+  });
+  let len = r.lines.len() as u64;
+  assert_eq!((len < 1000, &*r), (true, &*region(Log::new((), Near::from_iter(0..len)))));
+}
+
+/// It may also hold a value that left the region whose storage it is. The storage is borrowed while
+/// it grows, so a copy that would read it panics.
+#[test]
+fn a_value_is_not_copied_while_its_region_grows() {
+  let old: Cell<Option<Old<'_, Near<[Inst]>, Hooked<'_>>>> = Cell::new(None);
+  let copied = Cell::new(false);
+  let copy = || {
+    if let Some(old) = old.take() {
+      let _ = nearest::Region::<Near<[Inst]>>::new(old);
+      copied.set(true);
+    }
+  };
+  let value = Block::new(0, [Inst::new(1, [10])], None);
+  let mut r = nearest::Region::new_in(value, Hooked::new(&copy));
+  let e = r.edit();
+  old.set(Some(e.insts().replace(())));
+  fails(|| {
+    for i in 0..100 {
+      e.insts().push(Inst::new(i, ()));
+    }
+  });
+  let len = e.insts.len();
+  assert_eq!((copied.get(), ops(e)), (false, (0..100).take(len).collect()));
 }
