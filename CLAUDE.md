@@ -107,5 +107,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) — release-plz
 
 - 2-space indentation, max 100 columns
 - Imports: reordered, grouped by `StdExternalCrate`, granularity `Crate`
+- The first paragraph of a doc comment has at most 200 characters (clippy), so the main sentence
+  stands alone and the rest follows after an empty line
 - Clippy: `pedantic` + `nursery` at warn; `dbg_macro`, `allow_attributes`, `missing_safety_doc`, `undocumented_unsafe_blocks` denied
 - Dual-licensed: Apache-2.0 OR MIT

@@ -413,7 +413,7 @@ pub use near::{Near, Offset};
 ///   ([`Emit`]): `new` for structs with fields, and one function per non-unit enum variant
 ///   named after it in snake case (`project_` for a variant called `Project`), or as
 ///   `#[flat(rename = "name")]` on the variant says. A parameter
-///   for a field written `Near<X>` takes a builder of `X` and allocates the pointee (a list or
+///   for a field of type `Near<X>` takes a builder of `X` and allocates the pointee (a list or
 ///   string builder if `X` is a slice or `str`); one for a field of plain data marked
 ///   `#[flat(into)]` takes `impl Into<FieldType>`;
 /// - for structs with fields, `XInit`, next to `X`: the same builders as the fields of a struct,
@@ -533,42 +533,12 @@ pub type Edit<
 /// Plumbing for the code [`#[flat]`](flat) generates. Not public API.
 #[doc(hidden)]
 pub mod __private {
+  use crate::Storage;
   pub use crate::flat::{Bump, Sink, byte_tag, fits, numbered, variant_offset};
-  use crate::{Emit, Flat, Near, Offset, Storage};
 
   /// Names the handle of a variant with several fields, for `XMut`.
   pub trait Variant<const I: u8> {
     /// The handle, during the edit `'e`, in a region of the storage `S`.
     type Edit<'e, S: Storage + 'e>: ?Sized;
-  }
-
-  /// What a constructor takes for a field written `Near<..>`: for `Near<T>` a builder of the
-  /// pointee, which it allocates; for a list or a string, a builder of the pointer itself.
-  pub trait Pointer: Flat {
-    /// What the parameter builds.
-    type Arg: Flat;
-    /// The builder of the field.
-    fn wrap(arg: impl Emit<Self::Arg>) -> impl Emit<Self>;
-  }
-
-  impl<T: Flat, O: Offset> Pointer for Near<T, O> {
-    type Arg = T;
-    fn wrap(arg: impl Emit<T>) -> impl Emit<Self> {
-      Self::new(arg)
-    }
-  }
-
-  impl<T: Flat, O: Offset> Pointer for Near<[T], O> {
-    type Arg = Self;
-    fn wrap(arg: impl Emit<Self>) -> impl Emit<Self> {
-      arg
-    }
-  }
-
-  impl<O: Offset> Pointer for Near<str, O> {
-    type Arg = Self;
-    fn wrap(arg: impl Emit<Self>) -> impl Emit<Self> {
-      arg
-    }
   }
 }

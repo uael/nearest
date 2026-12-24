@@ -28,11 +28,11 @@ bytes of a region the same on every machine.
 - `nearest::puns`: the crate `puns`, re-exported, so that `puns::num` and the derive are those of
   the version that `nearest` uses.
 - `trait Flat: puns::Pun + Sized + 'static`: `type Edit<'e, S: Storage + 'e>: ?Sized + Handle<'e,
-  Self::Value, S>`, `type Value: Flat` (what its handle writes: `Self`, the pointee's for
-  `Near<T>`), `type Ref<'a, 'e: 'a, S: Storage + 'e>` (what getters give: `&'a mut Edit<'e, Self,
-  S>`, a `Plain` for plain data); the rest is hidden. `trait Emit<T>`: all hidden; "can be written
-  as a `T`". `type Edit<'e, T, S = Buf<Global>> = <T as Flat>::Edit<'e, S>`: the handle of a place
-  holding a `T`.
+  Self::Value, S>`, `type Value: Flat` (what its handle writes and a constructor takes for a field:
+  `Self`, the pointee's for `Near<T>`), `type Ref<'a, 'e: 'a, S: Storage + 'e>` (what getters
+  give: `&'a mut Edit<'e, Self, S>`, a `Plain` for plain data); the rest is hidden.
+  `trait Emit<T>`: all hidden; "can be written as a `T`". `type Edit<'e, T, S = Buf<Global>> =
+  <T as Flat>::Edit<'e, S>`: the handle of a place holding a `T`.
 - `Near<T, O: Offset = i32>`: builders `new`, `from_iter`; pinned view `as_pin_mut`,
   `iter_pin_mut`.
 - `unsafe trait Offset`: the integer of a `Near`, implemented for `i16`, `i32`, `i64`, for
@@ -71,11 +71,11 @@ back), `Send`/`Sync` as `A`.
 the pointee. Handles: `Deref`, and `DerefMut` for plain data. `Error`: `Debug`, `Display`,
 `core::error::Error`, `Clone`, `Copy`, `PartialEq`, `Eq`.
 
-Hidden: `nearest::__private::{Bump, Sink, fits, byte_tag, numbered, variant_offset, Variant,
-Pointer}`, `Place::{new, field, value, value_mut}` and `Handle::place`, the plumbing of the macro
-(those that take a place without `self` do so because a method would hide one of the value, such as
-the `get` of a slice); `Near::AIMS`, which the derive of `puns` writes, and which names the aim of a
-`Near` for `puns::aim_mut`; the hidden items of `Flat` (`PLAIN`, `REACH`, `edit`, `store`, `shift`;
+Hidden: `nearest::__private::{Bump, Sink, fits, byte_tag, numbered, variant_offset, Variant}`,
+`Place::{new, field, value, value_mut}` and `Handle::place`, the plumbing of the macro (those that
+take a place without `self` do so because a method would hide one of the value, such as the `get` of
+a slice); `Near::AIMS`, which the derive of `puns` writes, and which names the aim of a `Near` for
+`puns::aim_mut`; the hidden items of `Flat` (`wrap`, `PLAIN`, `REACH`, `edit`, `store`, `shift`;
 `PLAIN` is not given: it is `Pun::LAYOUT.is_plain()` and no eager aim,
 `!Pun::LAYOUT.holds_eager_aims()`) and `Emit` (`emit`, `plain`). The trait `aim::Pointee<O>`, which
 maps the `T` of a `Near<T, O>` to the pointee of its aim, is public in a private module: a bound of
@@ -541,11 +541,9 @@ item of the user's with one of those names is a duplicate definition).
 - Generated code calls each method by its path, never on a value: a trait of the user, in scope
   there, can give every type a `&self` method of that name, which such a call takes before the
   `&mut self` one of the handle.
-- Generic type parameters must be `Flat` (an `O: Offset` is). A field written `Near<X>` or
-  `Near<X, O>` is a pointer; with a type parameter as `X` the constructor writes
-  `<FieldType>::new(x)`. Rejected: lifetime parameters, unions, `cfg` on a field or a variant,
-  `repr(packed)`, enum `repr`s other than `u8`, explicit discriminants, empty enums, more than 256
-  variants, and `#[pin_v2]`.
+- Generic type parameters must be `Flat` (an `O: Offset` is). Rejected: lifetime parameters,
+  unions, `cfg` on a field or a variant, `repr(packed)`, enum `repr`s other than `u8`, explicit
+  discriminants, empty enums, more than 256 variants, and `#[pin_v2]`.
 
 ## Moving values
 
@@ -605,16 +603,18 @@ panics.
 - `#[flat]` types: the generated constructors, and `XInit { .. }` for a struct.
 
 Constructors are lazy: nothing is written until the builder reaches a region. Types without
-pointers can also be built with a plain literal. Pointers are transparent where unambiguous: a
-constructor parameter for a field written `Near<X>` takes a builder of `X` and allocates the
-pointee (`Expr::add(Expr::Lit(1), Expr::neg(Expr::Lit(2)))`); if `X` is a slice or `str` it takes
-a list or string builder. The same for `Near<X, O>`: builders are generic over the width, which
-the place gives. The macro recognizes the field by the name `Near`; the hidden trait
-`Pointer` (`<FieldType as Pointer>::Arg`) then decides from the type, so `X` may be an alias; a
-type parameter as `X` is used as written, so the argument infers it. A field whose whole type is
-an alias of a pointer takes a builder of the pointer, `Near::new(x)`. Likewise the handle of a
-`Near<X>` place is the `X`'s handle, so `set` on it and `insert` of an option take a builder of
-`X`. An `Option<Near<X>>` parameter takes `None` or `Near::new(x)`.
+pointers can also be built with a plain literal. Pointers are transparent: a constructor takes for a
+field what the handle of the field writes, `Flat::Value`. For a `Near<X>`, whose handle is the
+`X`'s, that is a builder of `X`, and `Flat::wrap` allocates the pointee
+(`Expr::add(Expr::Lit(1), Expr::neg(Expr::Lit(2)))`); for a list or a string, a builder of the
+pointer itself, since its handle is the list's. An `Option<Near<X>>` takes `None` or
+`Near::new(x)`. Builders are generic over the width, which the place gives.
+
+The type of the field decides, so it may be written with an alias. The macro reads one thing from
+the text: a field written `T`, `Near<T>` or `Near<T, O>`, with `T` a type parameter, takes an
+`impl Emit<T>`, since the argument infers `T` only where the parameter names it. Rust does not find
+`T` from `<Near<T> as Flat>::Value` (E0283), so behind an alias, such as a field `Ptr<T>`, the call
+names the type: `X::<u64>::new(5)`.
 
 A list built from an iterator reserves its size hint's lower bound; if the iterator yields
 another count, the list keeps its real capacity (or grows) and the region holds it as it is.

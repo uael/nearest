@@ -1,4 +1,4 @@
-//! A field written `Near<X>` takes a builder of `X`, not of the pointer.
+//! A field of type `Near<X>` takes a builder of `X`, not of the pointer.
 use nearest::{Near, Region, flat};
 
 #[flat]

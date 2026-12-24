@@ -1,13 +1,14 @@
-error[E0277]: the trait bound `impl ::nearest::Emit<[u8; size_of::<&__NearestEdit<Buf<Global>>>()]>: Emit<[u8; 8]>` is not satisfied
+error[E0277]: the trait bound `impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>()] as ::nearest::Flat>::Value>: Emit<[u8; 8]>` is not satisfied
   --> tests/compile-fail/flat_generated_name.rs:15:1
    |
 15 | #[flat]
    | ^^^^^^^
    | |
-   | the trait `Emit<[u8; 8]>` is not implemented for `impl ::nearest::Emit<[u8; size_of::<&__NearestEdit<Buf<Global>>>()]>`
-   | return type was inferred to be `HandleInit<impl ::nearest::Emit<u32>, impl ::nearest::Emit<[u8; size_of::<&__NearestEdit<Buf<Global>>>()]>>` here
+   | unsatisfied trait bound
+   | return type was inferred to be `HandleInit<impl ::nearest::Emit<<u32 as ::nearest::Flat>::Value>, impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>()] as ::nearest::Flat>::Value>>` here
    |
-note: required for `HandleInit<impl ::nearest::Emit<u32>, impl ::nearest::Emit<[u8; size_of::<&__NearestEdit<Buf<Global>>>()]>>` to implement `Emit<Handle>`
+   = help: the trait `Emit<[u8; 8]>` is not implemented for `impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>()] as ::nearest::Flat>::Value>`
+note: required for `HandleInit<impl ::nearest::Emit<<u32 as ::nearest::Flat>::Value>, impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>()] as ::nearest::Flat>::Value>>` to implement `Emit<Handle>`
   --> tests/compile-fail/flat_generated_name.rs:15:1
    |
 15 | #[flat]
