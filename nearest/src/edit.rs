@@ -528,8 +528,9 @@ pub struct Old<
 }
 
 // SAFETY: in its own region the value moves: its bytes are copied with re-aimed pointers, and
-// nothing else owns its pointees (I4, I5). Anywhere else it is a deep copy from its own region,
-// which is borrowed for `'e` and where nothing writes over it (I5). The sink is of its own region
+// nothing else owns its pointees, since the value left its place. Anywhere else it is a deep copy
+// from its own region, which is borrowed for `'e` and where an edit only appends, so that nothing
+// writes over it. The sink is of its own region
 // if it is at the address of that region's `Bump`, which no other `Bump` shares. While the copy
 // runs the code of the other storage, `hold` keeps the bytes that it reads where they are.
 unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
