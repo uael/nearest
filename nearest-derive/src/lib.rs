@@ -211,7 +211,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         }
       }
     };
-  // A method of a handle whose `.0` is the `Raw` of the value, returning a field's handle.
+  // A method of a handle whose `.0` is the `Place` of the value, returning a field's handle.
   let field_method = |f: &Field, i: usize, fvis: TokenStream, off: &TokenStream| {
     let mname = match &f.ident {
       // The handle's own methods keep their names.
@@ -431,7 +431,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
           continue;
         }
         // Several fields: one handle with a method per field, named through `Variant`. It wraps
-        // the `Raw` of the mirror, which is not `Flat`: even code that can reach its field gets
+        // the `Place` of the mirror, which is not `Flat`: even code that can reach its field gets
         // no `set` or `replace` that could change the variant under the handle.
         let payload = format_ident!("__NearestEdit{}", vname);
         let fmethods = (v.fields.iter().zip(&offs).enumerate())
@@ -440,7 +440,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         extra.push(quote! {
           #[doc = #pdoc]
           #[repr(transparent)]
-          #vis struct #payload #h_impl (#np::Raw<#e, #mirror #ty_g, #st>) #h_where;
+          #vis struct #payload #h_impl (::nearest::Place<#e, #mirror #ty_g, #st>) #h_where;
           impl #impl_g #np::Variant<#tag> for #self_ty #where_c {
             type Edit<#e, #st: ::nearest::Storage + #e> = #payload #h_ty;
           }
@@ -597,7 +597,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         ) -> &#lt mut Self::Edit<#e, #st> {
           #np::fits::<Self>();
           #built
-          let raw = unsafe { #np::Raw::<#e, Self, #st>::new(#buf, #at) };
+          let raw = unsafe { ::nearest::Place::<#e, Self, #st>::new(#buf, #at) };
           unsafe { &mut *(::core::ptr::from_mut(raw) as *mut #handle #h_ty) }
         }
         unsafe fn store<#st: ::nearest::Storage>(&self, #sink: &mut #np::Sink<#st>, #at: #usize_) {
@@ -614,7 +614,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
       }
       #[doc = #handle_doc]
       #[repr(transparent)]
-      #vis struct #handle #h_impl (#np::Raw<#e, #self_ty, #st>) #h_where;
+      #vis struct #handle #h_impl (::nearest::Place<#e, #self_ty, #st>) #h_where;
       impl #h_impl #handle #h_ty #h_where {
         /// Writes `value` over the value, like `*place = value`.
         #vis fn set(&mut self, value: impl ::nearest::Emit<#self_ty>) {
@@ -636,31 +636,19 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         #(#methods)*
       }
       impl #h_impl ::nearest::Handle<#e, #self_ty, #st> for #handle #h_ty #h_where {
-        fn set(&mut self, value: impl ::nearest::Emit<#self_ty>) {
-          self.0.set(value);
-        }
-        fn replace(
-          &mut self,
-          value: impl ::nearest::Emit<#self_ty>,
-        ) -> ::nearest::Old<#e, #self_ty, #st> {
-          self.0.replace(value)
-        }
-        fn update<#lt, __NearestNew: ::nearest::Emit<#self_ty>>(
-          &#lt mut self,
-          f: impl ::core::ops::FnOnce(::nearest::Old<#lt, #self_ty, #st>) -> __NearestNew,
-        ) {
-          self.0.update(f);
+        fn place(&mut self) -> &mut ::nearest::Place<#e, #self_ty, #st> {
+          &mut self.0
         }
       }
       impl #h_impl ::core::ops::Deref for #handle #h_ty #h_where {
         type Target = #self_ty;
         fn deref(&self) -> &#self_ty {
-          self.0.get()
+          ::nearest::Place::value(&self.0)
         }
       }
       impl #h_impl ::core::ops::DerefMut for #handle #h_ty #copy_where {
         fn deref_mut(&mut self) -> &mut #self_ty {
-          self.0.get_mut()
+          ::nearest::Place::value_mut(&mut self.0)
         }
       }
       #(#extra)*

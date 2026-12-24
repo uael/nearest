@@ -572,7 +572,7 @@ fn bytes_after_writes_through_a_mut() {
   **r.edit().items().at(0) = Pad { a: 7, b: 8 };
   assert!(r.as_bytes().is_none());
   let mut r = region(Lst::<Pad>::new([Pad { a: 1, b: 2 }]));
-  let _ = r.edit().items().iter_pin_mut();
+  let _ = r.edit().items().pin().iter_pin_mut();
   assert!(r.as_bytes().is_none());
   let mut r = region(Block::new(1, [Inst::new(2, [3])], None));
   let _ = r.edit().pin();
@@ -2240,8 +2240,8 @@ mod pinned {
     }
     assert_eq!((b.id, b.insts[0].op, b.insts[1].op), (1 + 12 + 21, 21, 12));
     // From a list handle too, and plain elements are plain.
-    let total: u32 = b.insts().iter_pin_mut().map(|inst| inst.args.iter().sum::<u32>()).sum();
-    for mut arg in b.insts().at(0).args().iter_pin_mut() {
+    let total: u32 = b.insts().pin().iter_pin_mut().map(|inst| inst.args.iter().sum::<u32>()).sum();
+    for mut arg in b.insts().at(0).args().pin().iter_pin_mut() {
       *arg += total;
     }
     assert_eq!(b.insts[0].args[..], [7, 8]);

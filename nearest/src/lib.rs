@@ -105,13 +105,13 @@
 //!
 //! | Place | Handle | Operations |
 //! |---|---|---|
-//! | plain data (numbers, `bool`, arrays of them, ..) | [`PlainEdit<T>`], given as [`Plain`] | `*` is the value: `*e.count() += 1` |
+//! | plain data (numbers, `bool`, arrays of them, ..) | [`Place`], given as [`Plain`] | `*` is the value: `*e.count() += 1` |
 //! | `#[flat]` struct | generated | a method per field, `set`, `replace`, `update` |
 //! | `#[flat]` enum `X` | generated | `as_mut()` (returns `XMut`), `set`, `replace`, `update` |
 //! | `Near<T>` | the handle of the `T` | |
-//! | `Near<[T]>` | [`ListEdit<T>`] | `push`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at`, `set`, `replace`, `update`, `iter_pin_mut` |
-//! | `Option<Near<T>>` | [`OptionEdit<T>`] | `as_mut`, `insert`, `take`, `set`, `replace`, `update` |
-//! | `Near<str>` | [`StrEdit`] | `set`, `replace`, `update` |
+//! | `Near<[T]>` | [`Place`] | `push`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at`, `set`, `replace`, `update` |
+//! | `Option<Near<T>>` | [`Place`] | `as_mut`, `insert`, `take`, `set`, `replace`, `update` |
+//! | `Near<str>` | [`Place`] | `set`, `replace`, `update` |
 //!
 //! Handles dereference to the value they designate, and mutably so for data without pointers
 //! (`T: Copy`). The getters (field methods, `at`, `push`, `as_mut`, ..) give a `&mut` to the handle
@@ -125,17 +125,16 @@
 //! case, `fn pass(e: &mut Edit<Expr>)`; a function that returns a handle or an [`Old`] names
 //! them: `fn pop<'e>(list: &mut Edit<'e, Near<[Inst]>>) -> Old<'e, Inst>`.
 //!
-//! `set` assigns; `replace`, [`ListEdit::remove`] and [`OptionEdit::take`] return the value that
-//! left its place as an [`Old`], which can be written into any other place of the region in
+//! `set` assigns; `replace`, `remove` on a list and `take` on an optional pointer return the value
+//! that left its place as an [`Old`], which can be written into any other place of the region in
 //! O(1). `update` builds the new value from the old one in a closure, so that wrapping needs no
 //! placeholder: `e.update(Expr::neg)`, or `e.update(|old| Expr::add(old, Expr::Lit(1)))`. Edits
 //! append: compact with `Region::new(&*region)`.
 //!
 //! # Several fields at once
 //!
-//! One handle is usable at a time, because any handle may grow the buffer. `pin()` on the
-//! handle of a `#[flat]` type gives a `Pin<&mut T>` in which several places are borrowed
-//! together, for reading, writing plain data and assigning values without pointers; nothing
+//! One handle is usable at a time, because any handle may grow the buffer. `pin()` on a
+//! handle gives a `Pin<&mut T>` in which several places are borrowed together, for reading, writing plain data and assigning values without pointers; nothing
 //! is pushed, built or moved through it. `project()` returns the fields, pinned;
 //! [`Near::as_pin_mut`] goes to the pointee of a pointer and `iter_pin_mut` to the elements of a
 //! list.
@@ -398,7 +397,7 @@ mod region;
 mod storage;
 
 pub use bytes::{Error, view, view_unchecked};
-pub use edit::{Handle, ListEdit, Old, OptionEdit, Plain, PlainEdit, StrEdit};
+pub use edit::{Handle, Old, Place, Plain};
 pub use flat::{Emit, Flat};
 pub use near::{Near, Offset};
 /// Makes a struct or enum storable in a region.
@@ -498,15 +497,14 @@ pub use storage::{Buf, Storage, Word};
 
 /// The handle of a place holding a `T` in a region of the storage `S`, during the edit `'e`:
 /// `&mut Edit<'e, T>` (of a region in the default storage) is what
-/// [`Region::edit`], field methods and [`ListEdit::at`] return.
+/// [`Region::edit`], field methods and `at` on a list return.
 ///
 /// Both lifetimes can be left out in a function that only takes a handle; one that returns a
 /// handle or an [`Old`] names them, as in
 /// `fn first<'a, 'e>(b: &'a mut Edit<'e, Block>) -> &'a mut Edit<'e, Inst>`.
 ///
-/// For plain data it is `T` itself; for `Near<T>` it is the handle of the pointee; for lists,
-/// optional pointers and strings it is [`ListEdit`], [`OptionEdit`] and [`StrEdit`]; for
-/// `#[flat]` types it is generated.
+/// For plain data, lists, strings and optional pointers it is a [`Place`]; for `Near<T>` it is the
+/// handle of the pointee; for `#[flat]` types it is generated.
 ///
 /// ```
 /// use nearest::{Edit, Near, Region, flat};
@@ -535,11 +533,8 @@ pub type Edit<
 /// Plumbing for the code [`#[flat]`](flat) generates. Not public API.
 #[doc(hidden)]
 pub mod __private {
+  pub use crate::flat::{Bump, Sink, fits};
   use crate::{Emit, Flat, Near, Offset, Storage};
-  pub use crate::{
-    edit::Raw,
-    flat::{Bump, Sink, fits},
-  };
 
   /// Names the handle of a variant with several fields, for `XMut`.
   pub trait Variant<const I: u8> {

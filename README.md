@@ -92,10 +92,8 @@ if let ExprMut::Neg(x) = e.as_mut() && let ExprMut::Add(args) = x.as_mut() {
 | `Near<T, O = i32>` | the pointer; builders `Near::new(e)` and `Near::from_iter(iter)`; `as_pin_mut`, `iter_pin_mut` in a pinned view |
 | `Offset` | the integer a `Near` keeps its distance in: `i16`, `i32`, `i64`, `i32le`.. of `puns::num`, or a type of yours (an `unsafe` trait) |
 | `puns` | the crate [`puns`](https://docs.rs/puns), re-exported: its layouts check the values of a region; `num` has numbers of a fixed byte order |
-| `Edit<'e, T, S = Buf<Global>>` | the handle of a place holding a `T` during the edit `'e`, always behind `&mut` |
-| `ListEdit<'e, T>` | the handle of a `Near<[T]>`: `push`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at`, `set`, `replace`, `update`, `iter_pin_mut` |
-| `OptionEdit<'e, T>` | the handle of an `Option<Near<T>>`: `as_mut`, `insert`, `take`, `set`, `replace`, `update` |
-| `StrEdit<'e>` | the handle of a `Near<str>`: `set`, `replace`, `update` |
+| `Edit<'e, T, S = Buf<Global>>` | the handle of a place holding a `T` during the edit `'e`, always behind `&mut`: `set`, `replace`, `update`, `pin` |
+| `Place<'e, T, S = Buf<Global>>` | the handle of plain data, a list, a string or an optional pointer; a list also has `push`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at`, and an optional pointer `as_mut`, `insert`, `take` |
 | `Old<'e, T>` | a value that left its place: write it anywhere to move it there |
 | `Error` | the error of every loader: `Invalid(puns::Error)`, `Alloc` |
 | `Flat`, `Emit<T>` | "may live in a region", "can be written as a `T`" |
@@ -111,8 +109,8 @@ Handles reach every place in a region. A field of plain data reads and writes wi
 `*e.count() += 1`, and a list of it is a real `&mut [T]`.
 A handle borrows its parent handle, so one handle is usable at a time, and no reference into
 the buffer outlives a change that may grow it. Every handle has `set` (assign); `replace`
-(assign and return the old value), `ListEdit::remove` and `OptionEdit::take` return the value
-that left. Such an `Old` keeps the region borrowed for the whole edit and can be written
+(assign and return the old value), `remove` of a list and `take` of an optional pointer return
+the value that left. Such an `Old` keeps the region borrowed for the whole edit and can be written
 into any place of it in O(1): wrapping, hoisting, swapping and moving elements between lists
 are ordinary statements. `update` builds the new value from the old one in a closure, so that
 wrapping needs no placeholder:
