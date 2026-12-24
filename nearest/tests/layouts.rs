@@ -63,6 +63,27 @@ enum Pong<O: nearest::Offset> {
   Ping(Near<Ping<O>, O>),
 }
 
+#[flat]
+struct Link<T> {
+  next: Option<Near<T>>,
+}
+
+type Links4<T> = Link<Link<Link<Link<T>>>>;
+type Links16<T> = Links4<Links4<Links4<Links4<T>>>>;
+
+/// A type with 32 others behind its pointer, each behind that of the one before. It compiles only
+/// if the compiler does not follow them all to tell that it is not `Unpin`.
+#[flat]
+struct Line {
+  first: Near<Links16<Links16<u32>>>,
+}
+
+#[test]
+fn a_type_can_lead_to_many_others() {
+  let r = Region::new(Line::new(Link::new(Near::new(Link::new(None)))));
+  assert!(r.first.next.as_ref().is_some_and(|link| link.next.is_none()));
+}
+
 /// A generic type whose parameter is what it holds. `Debug` and `PartialEq` read the pointees,
 /// whose `Deref` reads with `puns`, which requires the parameter to be `Pun`: `#[flat]` bounds it
 /// on the type, so the impls that the derives of `core` write have the bound.

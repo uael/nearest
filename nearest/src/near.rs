@@ -82,8 +82,15 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
   #[pun(pointer(pointee: <T as Pointee<O>>::Pointee))]
   pub(crate) off: InPlace<O::NonZero>,
   _t: PhantomData<T>,
-  _pin: PhantomPinned,
 }
+
+/// What is never `Unpin`, for the impl below.
+pub struct Pinned<T: ?Sized>(PhantomPinned, PhantomData<*const T>);
+
+/// Never, so that a pinned value keeps its pointers. Without this impl the compiler would say so
+/// too, but it would first follow the pointer to the `T`, and the pointers there: 28 types, each
+/// with a pointer to the next one, reach its recursion limit.
+impl<T: ?Sized, O: Offset> Unpin for Near<T, O> where Pinned<T>: Unpin {}
 
 /// The integer in which a [`Near`] keeps its distance.
 ///

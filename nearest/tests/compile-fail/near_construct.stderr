@@ -1,18 +1,17 @@
-error[E0308]: mismatched types
- --> tests/compile-fail/near_construct.rs:5:30
+warning: unreachable expression
+ --> tests/compile-fail/near_construct.rs:5:43
   |
-5 |   let _ = Near::<u32> { off: std::num::NonZero::new(4).unwrap(), _t: std::marker::PhantomData };
-  |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `InPlace<NonZero<i32>>`, found `NonZero<{integer}>`
+5 |   let _ = Near::<u32> { off: loop {}, _t: std::marker::PhantomData };
+  |                              -------      ^^^^^^^^^^^^^^^^^^^^^^^^ unreachable expression
+  |                              |
+  |                              any code following this expression is unreachable
   |
-  = note: expected struct `InPlace<NonZero<i32>>`
-             found struct `NonZero<{integer}>`
+  = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
 
-error: cannot construct `Near<u32>` with struct literal syntax due to private fields
- --> tests/compile-fail/near_construct.rs:5:11
+error[E0451]: fields `off` and `_t` of struct `Near` are private
+ --> tests/compile-fail/near_construct.rs:5:25
   |
-5 |   let _ = Near::<u32> { off: std::num::NonZero::new(4).unwrap(), _t: std::marker::PhantomData };
-  |           ^^^^^^^^^^^   ---------------------------------------  ---------------------------- private field
+5 |   let _ = Near::<u32> { off: loop {}, _t: std::marker::PhantomData };
+  |                         ^^^           ^^ private field
   |                         |
   |                         private field
-  |
-  = note: ...and other private field `_pin` that was not provided
