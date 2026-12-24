@@ -64,13 +64,11 @@ bytes of a region the same on every machine.
 
 Trait impls: `Region`: `Deref`, `Clone` (`S: Clone`), `Debug`, `Display`, `PartialEq`, `Eq`;
 with `serde`, `Serialize` and `Deserialize` (`S: Default`). Its storage is dropped with it.
-`Buf`: `Storage`, `Default`, `Clone` (`A: Clone`: a copy of the block), `Drop` (gives the block
-back), `Send`/`Sync` as `A`.
-`Near`: `Deref`, `Debug`,
-`Display`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, and
-`IntoIterator` for `&Near<[T]>`; `Debug`, `Display` and the comparisons forward to the value or
-the pointee. Handles: `Deref`, and `DerefMut` for plain data. `Error`: `Debug`, `Display`,
-`core::error::Error`, `Clone`, `Copy`, `PartialEq`, `Eq`.
+`Buf`: `Storage`, `Default`, `Clone` (`A: Clone`: a `Buf` with no block), `Drop` (gives the block
+back), `Send`/`Sync` as `A`. `Near`: `Deref`, `Debug`, `Display`, `PartialEq`, `Eq`, `PartialOrd`,
+`Ord`, `Hash`, and `IntoIterator` for `&Near<[T]>`; `Debug`, `Display` and the comparisons forward
+to the value or the pointee. Handles: `Deref`, and `DerefMut` for plain data. `Error`: `Debug`,
+`Display`, `core::error::Error`, `Clone`, `Copy`, `PartialEq`, `Eq`.
 
 Hidden: `nearest::__private::{Bump, Sink, fits, byte_tag, numbered, variant_offset, Variant}`,
 `Place::{new, field, value, value_mut}` and `Handle::place`, the plumbing of the macro (those that
@@ -660,15 +658,16 @@ values without pointers, several places are borrowed together through `Pin`:
 of memory: `bytes(this)`, which only reads `*this` (`Deref` passes a pointer from `&self`), the
 bytes (a `NonNull<[u8]>`) aligned to `ALIGN` (8) if there are any, of any content, valid for
 writes if `this` allows writes, the storage value's alone, and kept, every byte, while it lives,
-grows or moves, a clone holding a copy of them; and `grow(len)`, which may add bytes and keeps the
-content of those there were, also when it unwinds. It returns nothing: the region reads from
-`bytes` how many there are (`Bump::have`), so it trusts no other answer. `grow` is safe, so
-`Buf::grow` refuses a length that no `Layout` has, and does nothing for one that it holds
-(`a_storage_grows_only_to_more_bytes`, Miri). Its default is a storage that does not grow.
-`bytes` takes a raw pointer, not a reference, so that a storage that holds its bytes inline gives
-them with the provenance of the region's `&mut`, through `me`: from a `&self`, they would be
-read-only. The contract is the trait's `# Safety`. `Region::clone` takes the bytes of
-`S::clone`, as the contract says: copying them again from the source would copy a `Buf` twice.
+grows or moves; and `grow(len)`, which may add bytes and keeps the content of those there were, also
+when it unwinds. It returns nothing: the region reads from `bytes` how many there are
+(`Bump::have`), so it trusts no other answer. `grow` is safe, so `Buf::grow` refuses a length that
+no `Layout` has, and does nothing for one that it holds (`a_storage_grows_only_to_more_bytes`,
+Miri). Its default is a storage that does not grow. `bytes` takes a raw pointer, not a reference, so
+that a storage that holds its bytes inline gives them with the provenance of the region's `&mut`,
+through `me`: from a `&self`, they would be read-only. The contract is the trait's `# Safety`.
+A clone of a storage has bytes of its own, of any content: `Region::clone` copies the bytes in use
+there. So a `Buf`, which does not know how many of its bytes are in use, clones to one with no
+block.
 
 - `Buf<A: Allocator>`: a block of `A` (`core::alloc::Allocator`, stable since 1.100), of the layout
   `layout(size)`, aligned to `ALIGN`; `allocate` for the first, `grow` after, which may move it;
@@ -710,10 +709,11 @@ for one over a shorter borrow (`tests/compile-pass/baseline.rs`). A handle is be
 - Reads through `&self` (`Deref`, `as_bytes`, `clone`) take the bytes from the storage where the
   region is then, so a storage whose bytes move with the region is read where they are.
 - A region cannot move while a handle, an `Old` or a reference into it lives: all borrow it.
-- `Clone` clones the storage with its bytes (`S: Clone`): for `Buf`, a copy of the block, all of
-  it, since a `Buf` does not know how many of its bytes are in use. A copy of the bytes in use
-  only would need a storage made empty from another, one more method of `Storage`:
-  `Region::new_in(&*r, storage)` is that copy, compacted.
+- `Clone` clones the storage (`S: Clone`), asks it for as many bytes as the region used up (`cap`),
+  and copies those in use. So a `Buf` asks for one block, with the room that the region had for its
+  next edits but not the room of `reserve`, and an edit zeroes it when it uses it. An array is
+  copied twice, since its clone holds its bytes. `Region::new_in(&*r, storage)` is a copy of what is
+  reachable only.
 
 Soundness for any storage keeping its contract: the region reads only below `len`, and every
 byte there was written by it (a value, or the zeros of `Bump::extend`) and kept since, so it is
