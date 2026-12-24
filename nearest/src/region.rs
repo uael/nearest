@@ -370,9 +370,9 @@ impl<T: Flat, S: Storage> ::serde::Serialize for Region<T, S> {
     {
       return serializer.serialize_bytes(bytes);
     }
-    // A copy has its bytes, in the order of a copy.
+    // A copy has its pointees in the order of a copy, and no `&mut` wrote its padding.
     let copy = Region::<T>::new(&**self);
-    let bytes = copy.as_bytes().unwrap_or_default();
+    let bytes = copy.as_bytes().expect("every byte of a copy is initialized");
     if let Err(error) = crate::bytes::view_in::<T, Buf<Global>>(bytes) {
       return Err(::serde::ser::Error::custom(error));
     }
