@@ -26,11 +26,13 @@ use crate::{
 ///
 /// With the feature `serde`, a region is `Serialize` and `Deserialize`, as its bytes. It writes
 /// them with `serialize_bytes`: those of [`as_bytes`](Self::as_bytes) if they load back, or else
-/// those of a copy, and it gives an error if these do not load either. The feature turns on
-/// `alloc`, because the copy, and a sequence of bytes that is read, need the heap. Reading checks
-/// the bytes as [`from_bytes_in`](Self::from_bytes_in) does, in any storage with a `Default`, and
-/// an [`Error`] becomes the error of the format. A format without bytes, such as JSON, gets a
-/// sequence of numbers.
+/// those of a copy, and it gives an error if these do not load either. The bytes of an edited
+/// region can still hold what the edits left behind, such as a text that was replaced: serialize
+/// `Region::new(&*region)` to leave it out. The feature turns on `alloc`, because the copy, and a
+/// sequence of bytes that is read, need the heap. Reading checks the bytes as
+/// [`from_bytes_in`](Self::from_bytes_in) does, in any storage with a `Default`, and an [`Error`]
+/// becomes the error of the format. A format without bytes, such as JSON, gets a sequence of
+/// numbers.
 ///
 /// The bytes have the layout of the target, and its byte order unless the types fix one (see
 /// [`Offset`](crate::Offset#byte-order)).
@@ -81,7 +83,9 @@ impl<T: Flat> Region<T> {
   ///
   /// `value` is anything that can be written as a `T` (see [`Emit`](crate::Emit)), such as a value,
   /// or what a constructor of a `#[flat]` type returns. A `&T` is copied with everything it points
-  /// to, and nothing else, so `Region::new(&*region)` compacts a region.
+  /// to, and nothing else, so `Region::new(&*region)` compacts a region. Such a copy goes one call
+  /// deeper with each pointer on its way, as the `Clone` of a `Box` does, so very deep data can
+  /// overflow the stack. [`clone`](Self::clone) copies all bytes at once, at any depth.
   ///
   /// # Panics
   ///
@@ -336,9 +340,10 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// [`from_bytes_in`](Self::from_bytes_in) must accept `bytes` as a `T`, in this build. Reading
   /// and editing the region rely on all that it checks.
   ///
-  /// Bytes that it or [`view`](crate::view) accepted are such bytes, in every build in which `T`
-  /// and all that it points to have the same layout, byte order, rules and limits. Those that
-  /// [`as_bytes`](Self::as_bytes) returns may not be, as it says.
+  /// Bytes that it accepted are such bytes, and so are those that [`view`](crate::view) accepted at
+  /// an address that is a multiple of 8, in every build in which `T` and all that it points to have
+  /// the same layout, byte order, rules and limits. Those that [`as_bytes`](Self::as_bytes) returns
+  /// may not be, as it says.
   ///
   /// # Examples
   ///
@@ -351,7 +356,7 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// let r = Region::new(Msg::new(1, "hi"));
   /// let bytes = r.as_bytes().unwrap();
   /// assert!(nearest::view::<Msg>(bytes).is_ok());
-  /// // SAFETY: `from_bytes_in` accepts the bytes that `view` accepts, in this build.
+  /// // SAFETY: `view` accepted the bytes, in this build, and a region is aligned to 8.
   /// let back = unsafe { Region::<Msg>::from_bytes_unchecked_in(bytes, Buf::default()) };
   /// assert_eq!((back.id, &*back.body), (1, "hi"));
   /// ```
@@ -396,10 +401,11 @@ impl<T, S: Storage> Deref for Region<T, S> {
 
 /// Copies the bytes in use into a clone of the storage, with one `memcpy`.
 ///
-/// For a [`Buf`](crate::Buf) this is one allocation, with as much room for the next edits as the
-/// region had, without what [`reserve`](Region::reserve) asked for. An array is copied before that,
-/// since its clone has bytes of its own. A borrowed slice has no clone: `Region::new_in(&*region,
-/// storage)` copies a region into any storage, and only what is reachable.
+/// For a [`Buf`](crate::Buf) this is one allocation, which can have some room for the next edits,
+/// but not what [`reserve`](Region::reserve) asked for: ask it of the clone. An array is copied
+/// before that, since its clone has bytes of its own. A borrowed slice has no clone:
+/// `Region::new_in(&*region, storage)` copies a region into any storage, and only what is
+/// reachable.
 ///
 /// # Panics
 ///

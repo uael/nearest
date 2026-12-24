@@ -399,6 +399,8 @@ impl Flat {
           at: ::core::primitive::usize,
         ) -> &'a mut #handle {
           #check
+          // SAFETY: per the caller. The handle is a `repr(transparent)` `Place`, so a reference to
+          // one is a reference to the other, with the same position as its slice length.
           unsafe {
             &mut *(::core::ptr::from_mut(
               ::nearest::Place::<'e, Self, __NearestStorage>::new(buf, at)
@@ -471,6 +473,9 @@ impl Flat {
             let named = quote!(<#this as ::nearest::__private::Variant<#index>>);
             (
               quote!((&'a mut #named::Edit<'e, __NearestStorage>)),
+              // SAFETY: the `match` found this variant, which cannot change while the handle
+              // borrows this one. Both are a `repr(transparent)` `Place`, so a reference to one is
+              // a reference to the other, with the same position as its slice length.
               quote!((unsafe {
                 &mut *(::core::ptr::from_mut(&mut self.0) as *mut #handle #handle_args)
               })),
@@ -604,6 +609,7 @@ impl Variant {
         quote!(::core::mem::offset_of!(#this, #member))
       };
       let (takes, writes) = parameter(ty, into.is_some(), &bind, type_params);
+      // SAFETY: a valid `X` has this field at its offset, in the variant that the `match` found.
       self.refs.push(quote! {
         <#home as ::nearest::Flat>::reference(unsafe {
           ::nearest::Place::field::<#home>(&mut self.0, #offset)

@@ -12,17 +12,17 @@
 //! |---------------------------------------------|------------------------------------------------|
 //! | pointers that are the same on every machine | `Near<T, i32le>`: a little-endian offset       |
 //! | numbers that are the same on every machine  | `u16le`, `u32le`, `i64le`                      |
-//! | no padding, whose bytes would be anything   | all of them are byte arrays: no alignment      |
+//! | no padding between fields                   | all of them are byte arrays: no alignment      |
 //! | a magic number, and a version               | `u32lec<0x3152_4950>`, `valid(1)`              |
 //! | no more parameters than registers           | `assert(params <= registers)`                  |
 //! | a tree of expressions                       | `Near<Expr, Off>` in `Expr`                    |
 //! | a table of strings                          | `Near<[Near<str, Off>], Off>`                  |
 //! | what a loaded file must be                  | all of the above: `nearest::view`              |
 //!
-//! When a file is loaded, what is checked is what bytes do not prove: that every pointer aims
-//! where a copy of the value would have put its pointee (hence in bounds, aligned, a tree, without
-//! a gap), tags of enums, UTF-8, lengths, the magic number and the rules. What cannot be invalid
-//! (a list of numbers) is not looked at, however long.
+//! When a file is loaded, what is checked is what bytes do not prove: that the pointees stand in
+//! the order in which a copy of the value writes them (hence in bounds, aligned and a tree), tags
+//! of enums, UTF-8, lengths, the magic number and the rules. What cannot be invalid (a list of
+//! numbers) is not looked at, however long.
 //!
 //! The first half of this file is type declarations only: no `unsafe`, no `impl`, no code that
 //! reads or writes bytes. The second half builds a function, saves it, loads it and runs it.
@@ -280,9 +280,10 @@ pub fn main() {
   assert_eq!(run(&function, &[4], &mut output), Some(14));
   assert_eq!(output, "sum of squares below 4 14\n");
 
-  // The bytes of the region are the file. They are the same on every machine: offsets, lengths
-  // and numbers are little-endian, and nothing is aligned but lists, to the size of an offset.
-  let image = function.as_bytes().expect("a region that was just built is compact");
+  // The bytes of the region are the file. They are the same on every machine: offsets, lengths and
+  // numbers are little-endian, and nothing is aligned but lists and strings, to the size of an
+  // offset. A variant shorter than its enum leaves bytes, which a region sets to zero.
+  let image = function.as_bytes().expect("a region that was only built has all its bytes");
   if std::env::var_os("NEAREST_WRITE_IMAGE").is_some() {
     fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/ir.image"), image).unwrap();
   }

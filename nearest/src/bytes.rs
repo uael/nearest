@@ -57,8 +57,9 @@ impl core::error::Error for Error {}
 
 /// Checks that `bytes` start with a valid `T`, and reads it where it is.
 ///
-/// Nothing is copied, so this is the way to read a memory-mapped file. The address must be aligned
-/// for `T`: a multiple of 8 always is.
+/// Nothing is copied, so this is the way to read a memory-mapped file. `T` and all that it points
+/// to must be aligned where they are, as they always are when the bytes of a region start at a
+/// multiple of 8.
 ///
 /// The check is the one of [`puns::from_head`]. Every value must be valid, and every pointee within
 /// the bytes, aligned, and in the order in which a copy writes them: depth first, the fields in the
@@ -70,7 +71,9 @@ impl core::error::Error for Error {}
 ///
 /// The bytes hold no version number: they are checked as the `T` that is asked for. So a program
 /// reads the bytes that its last version saved, as long as they are a value of the new type. An
-/// enum can have more variants at its end, if its size and its alignment stay the same:
+/// enum can have more variants at its end, if its size and its alignment stay the same, and if no
+/// new pointer is so narrow that the old bytes are longer than [what it
+/// reaches](crate::Offset#width):
 ///
 /// ```
 /// use nearest::{Error, Near, Region, flat, puns::Error::Validity, view};
@@ -99,7 +102,8 @@ impl core::error::Error for Error {}
 /// - [`puns::Error::Alignment`] if the address of `bytes` is not aligned for `T`.
 /// - [`puns::Error::Size`] if `bytes` is shorter than a `T`, or longer than what its pointers
 ///   reach.
-/// - [`puns::Error::Validity`], with a position, if a value or a pointer is not valid.
+/// - [`puns::Error::Validity`], with a position, if a value or a pointer is not valid, such as a
+///   pointer to an address that is not aligned for its pointee.
 /// - [`puns::Error::Limit`] if the check runs out of room for the pointees that still wait, which
 ///   valid bytes can cause too. It allocates nothing, and does not recurse with the depth of the
 ///   data: it keeps 64 pointees, and nests the others up to [`puns::AIM_PARTS`] parts of their
@@ -163,9 +167,10 @@ pub const fn view_in<T: Flat, S: Storage>(bytes: &[u8]) -> Result<&T, Error> {
 /// [`view::<T>(bytes)`](view) must return `Ok`, in this build. Reading the value relies on all that
 /// it checks.
 ///
-/// Bytes that it accepted are such bytes at every address that is a multiple of 8, in every build
-/// in which `T` and all that it points to have the same layout, byte order, rules and limits. Those
-/// that [`Region::as_bytes`](crate::Region::as_bytes) returns may not be, as it says.
+/// Bytes that it accepted at an address that is a multiple of 8 are such bytes at every such
+/// address, in every build in which `T` and all that it points to have the same layout, byte order,
+/// rules and limits. Those that [`Region::as_bytes`](crate::Region::as_bytes) returns may not be,
+/// as it says.
 ///
 /// # Examples
 ///

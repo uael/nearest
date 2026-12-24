@@ -33,7 +33,8 @@ use crate::{
 ///
 /// An edit panics, and leaves the value as it was, when it needs more bytes than the pointers of
 /// the root reach (see [`Offset`](crate::Offset#width)), or than the storage gives. A value that
-/// leaves its place needs bytes of its own, so `replace`, `update` and `remove` can panic too.
+/// leaves its place needs bytes of its own, so `replace`, `update` and `remove` can panic too. The
+/// bytes that the edit took before it panicked stay in use.
 ///
 /// # Examples
 ///
@@ -151,8 +152,8 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
 
   /// Returns the value pinned: a view in which several places are borrowed at once.
   ///
-  /// It reads them, and writes plain data. Nothing can be pushed, built or moved through it, so the
-  /// buffer does not grow meanwhile.
+  /// It reads them, writes plain data, and with `Pin::set` a value that holds no pointer, such as
+  /// `None`. Nothing can be pushed or built through it, so the buffer does not grow meanwhile.
   ///
   /// From a pinned value, `project`, which `#[flat]` generates, returns the fields of a type,
   /// [`Near::as_pin_mut`] the pointee of a pointer, [`Near::iter_pin_mut`] the elements of a list,

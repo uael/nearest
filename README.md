@@ -170,8 +170,8 @@ assert_eq!(&*Region::<Font>::from_bytes(&file).unwrap().name, "Mono Bold");
 
 [`Region::as_bytes`][as_bytes] says when a region has bytes to save, and why an edited one is
 copied first. The check is the one of [`puns`][puns]. It looks at values, not at a version number,
-so a new version of a type reads the old files whose values it still has. An enum with one more
-variant at its end keeps them all, as long as its size stays the same ([`view`][view]).
+so a new version of a type reads the old files whose values it still has. An enum can get new
+variants at its end: [`view`][view] says when its old files still load.
 
 ### Going further
 

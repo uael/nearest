@@ -1,10 +1,11 @@
 //! A small IR (a function of blocks of instructions) transformed by compiler-style passes.
 //!
-//! - constant folding rewrites instructions in place, with no new memory;
+//! - constant folding rewrites instructions in place, so the region does not grow;
 //! - dead-code elimination keeps the live instructions of each block, moving them;
 //! - a final pass renames the function and splits a block, moving its instructions.
 //!
-//! An interpreter checks that every pass keeps the function's result.
+//! An interpreter runs the function after each pass: the first two keep its result, and the last
+//! one doubles it.
 
 use std::collections::{HashMap, HashSet};
 

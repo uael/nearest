@@ -535,8 +535,7 @@ pub unsafe trait Flat: Pun + Sized + 'static {
 
   /// Writes a deep copy of `self` at `at`: each field where it is, and for each pointer a copy of
   /// its pointee, allocated depth first in the order of the fields, which is the compact image.
-  /// Padding is not written, so it keeps the bytes that the buffer held there, which are
-  /// initialized.
+  /// Padding is not written, so it keeps the bytes that the buffer held there.
   ///
   /// # Safety
   /// `at` is allocated in the sink, aligned and sized for `Self`, and `self` is not in the sink's
@@ -662,8 +661,8 @@ pub unsafe fn detach<T: Flat, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize
 }
 
 /// Moves `n` consecutive `T`s from `from` to `to`, re-aiming their pointers; the ranges may
-/// overlap. The bytes move at once (they are initialized, as every byte of the buffer below its
-/// length), then the pointers of the moved values are re-aimed where they are now.
+/// overlap. The bytes move at once, those of padding too, initialized or not, then the pointers of
+/// the moved values are re-aimed where they are now.
 ///
 /// # Safety
 /// `n` `T`s are at `from` in `buf`, and `to` is allocated for `n` of them.

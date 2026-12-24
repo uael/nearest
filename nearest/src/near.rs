@@ -33,13 +33,14 @@ use crate::{
 ///
 /// # Size
 ///
-/// What a pointer leads to stands at the next position that is aligned for it, and takes:
+/// What a pointer leads to stands at the next position that is aligned for it, also if it is empty,
+/// and takes:
 ///
-/// | Behind a | Its bytes | Aligned for |
+/// | Behind a | Its bytes | Aligned to |
 /// |---|---|---|
-/// | `Near<T, O>` | a `T` | `T` |
-/// | `Near<[T], O>` | two `O`, which are its capacity and its length, then its elements | `O` and, from the elements on, `T` |
-/// | `Near<str, O>` | an `O`, which is its length, then its text | `O` |
+/// | `Near<T, O>` | a `T` | the alignment of `T` |
+/// | `Near<[T], O>` | two `O`, which are its capacity and its length, then its elements | the elements to the alignment of `T` or the size of an `O`, the larger one, and the two `O` right before them |
+/// | `Near<str, O>` | an `O`, which is its length, then its text | the size of an `O` |
 ///
 /// A list has room for the elements that it is built from, or for as many as the iterator promised
 /// (see [`from_iter`](Near::from_iter)). A `push` to a full list moves it to new bytes, with room
