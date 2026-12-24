@@ -274,8 +274,9 @@ fn a_region_does_not_grow_while_a_value_of_it_is_copied() {
   fails(|| {
     let _ = nearest::Region::<Near<[Near<str>]>, _>::new_in(names, Hooked::new(&push));
   });
+  let ran = lines.take().is_none();
   let len = r.lines.len() as u64;
-  assert_eq!((len < 1000, &*r), (true, &*region(Log::new((), Near::from_iter(0..len)))));
+  assert_eq!((ran, len < 1000, &*r), (true, true, &*region(Log::new((), Near::from_iter(0..len)))));
 }
 
 /// It may also hold a value that left the region whose storage it is. The storage is borrowed while
@@ -299,6 +300,7 @@ fn a_value_is_not_copied_while_its_region_grows() {
       e.insts().push(Inst::new(i, ()));
     }
   });
+  let ran = old.take().is_none();
   let len = e.insts.len();
-  assert_eq!((copied.get(), ops(e)), (false, (0..100).take(len).collect()));
+  assert_eq!((ran, copied.get(), ops(e)), (true, false, (0..100).take(len).collect()));
 }

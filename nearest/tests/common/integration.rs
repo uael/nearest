@@ -190,6 +190,26 @@ struct Names {
   r#as_mut: u8,
 }
 
+/// The type of a field may come from a macro, which puts a group around it.
+#[test]
+fn the_type_of_a_field_may_come_from_a_macro() {
+  macro_rules! pair {
+    ($name:ident<$t:ident>, $value:ty, $next:ty) => {
+      #[flat]
+      struct $name<$t> {
+        value: $value,
+        next: $next,
+      }
+    };
+  }
+  pair!(Twice<T>, T, Near<T>);
+  fn twice<T: Flat + Copy>(value: T) -> Region<Twice<T>> {
+    region(Twice::new(value, value))
+  }
+  let r = twice(7u32);
+  assert_eq!((r.value, *r.next), (7, 7));
+}
+
 /// An alias of a pointer is a pointer: constructors take a builder of its pointee.
 type Ptr<T> = Near<T>;
 

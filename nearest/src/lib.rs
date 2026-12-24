@@ -99,15 +99,15 @@
 //!
 //! # Editing
 //!
-//! [`Region::edit`] returns the handle of the root, a `&mut` [`Edit<T>`]. Handles reach every
-//! place in the region, and every handle has `set`, `replace` and `update`, also through the
-//! trait [`Handle`] for code generic over the stored type:
+//! [`Region::edit`] returns the handle of the root, a `&mut` [`Edit<T>`], or a [`Plain`] if the
+//! root is plain data. Handles reach every place in the region, and every handle has `set`,
+//! `replace` and `update`, also through the trait [`Handle`] for code generic over the stored type:
 //!
 //! | Place | Handle | Operations |
 //! |---|---|---|
 //! | plain data (numbers, `bool`, arrays of them, ..) | [`Place`], given as [`Plain`] | `*` is the value: `*e.count() += 1` |
 //! | `#[flat]` struct | generated | a method per field, `set`, `replace`, `update` |
-//! | `#[flat]` enum `X` | generated | `as_mut()` (returns `XMut`), `set`, `replace`, `update` |
+//! | `#[flat]` enum `X` | generated | `as_mut()` (returns `XMut`) if a variant has fields, `set`, `replace`, `update` |
 //! | `Near<T>` | the handle of the `T` | |
 //! | `Near<[T]>` | [`Place`] | `push`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at`, `set`, `replace`, `update` |
 //! | `Option<Near<T>>` | [`Place`] | `as_mut`, `insert`, `take`, `set`, `replace`, `update` |
@@ -260,19 +260,20 @@
 //! # Bytes
 //!
 //! [`Region::as_bytes`] returns the bytes in use, borrowed: the value, what it reaches, and what
-//! edits left behind, which no pointer reaches. It is `None` once a `&mut` to a type with padding
-//! was handed out (`*e.field() = ..` of such a type, a list of them as a slice, or a pinned view),
-//! since an assignment writes the padding of a value as uninitialized bytes. [`view`] checks bytes
-//! and reads them in place; it is `const`. [`Region::from_bytes`] copies bytes into a region and
-//! checks them there, and keeps them as they are: edits append after them. Checking accepts the
-//! images of valid values whose pointees are in the order of a copy, with bytes that no pointer
-//! reaches between them, without recursion with the depth of the data, panics or memory from the
-//! caller: the pointees form a tree, which editing a loaded region relies on. The pointees that
-//! wait for their check are kept in its frame, which bounds them: past it, a check stops with
-//! [`puns::Error::Limit`] ([`view`](view#errors) says when). Edits may move pointees out of that
-//! order, and so does a list built from an iterator that yields more than its size hint, so
-//! before saving bytes that must load back as a region, check them, or save a copy,
-//! `Region::new(&*r)`, which is in that order and holds only what is reachable:
+//! edits left behind, which no pointer reaches. It is `None` once an edit handed out a `&mut` that
+//! can reach padding (a value of a type with padding (`*e.field() = ..`), a list of them as a
+//! slice, or a pinned view of a type with padding or pointers), since an assignment writes the
+//! padding of a value as uninitialized bytes. [`view`] checks bytes and reads them in place; it is
+//! `const`. [`Region::from_bytes`] copies bytes into a region and checks them there, and keeps them
+//! as they are: edits append after them. Checking accepts the images of valid values whose pointees
+//! are in the order of a copy, with bytes that no pointer reaches between them, without recursion
+//! with the depth of the data, panics or memory from the caller: the pointees form a tree, which
+//! editing a loaded region relies on. The pointees that wait for their check are kept in its frame,
+//! which bounds them: past it, a check stops with [`puns::Error::Limit`] ([`view`](view#errors)
+//! says when). Edits may move pointees out of that order, and so does a list built from an iterator
+//! that yields more than its size hint, so before saving bytes that must load back as a region,
+//! check them, or save a copy, `Region::new(&*r)`, which is in that order and holds only what is
+//! reachable. A value that breaks a rule of its type is refused in the copy too:
 //!
 //! ```
 //! use nearest::{Near, Region, flat};
@@ -309,8 +310,8 @@
 //! and the [`Offset`]s fix a byte order, so they suit caches and messages between builds of the
 //! same program, and a format shared across architectures only with types of a fixed byte order.
 //!
-//! ```toml
-//! nearest = { version = "0.6", features = ["serde"] }
+//! ```sh
+//! cargo add nearest --features serde
 //! ```
 //!
 //! ```
@@ -411,11 +412,15 @@ pub use near::{Near, Offset};
 /// generates:
 ///
 /// - constructors whose parameters take anything that can be written as the field's type
-///   ([`Emit`]): `new` for structs with fields, and one function per enum variant with
-///   fields, named after it in snake case (`project_` for a variant called `Project`), or as
-///   `#[flat(rename = "name")]` on the variant says. A parameter for a field of type `Near<X>`
-///   takes a builder of `X` and allocates the pointee (a list or string builder if `X` is a slice
-///   or `str`); one for a field of plain data marked `#[flat(into)]` takes `impl Into<FieldType>`;
+///   ([`Emit`]): `new` for structs with fields, and one function per enum variant with fields,
+///   named after it in snake case (`project_` for a variant called `Project`), or as
+///   `#[flat(rename = "name")]` on the variant says. A parameter takes what the handle of the field
+///   writes ([`Flat::Value`]): for a field of type `Near<X>` a builder of the `Value` of `X`, whose
+///   pointee it allocates (a list or string builder if `X` is a slice or `str`). For a field
+///   written `T` or `Near<T>`, with `T` a type parameter, it takes a builder of `T`; behind an
+///   alias of these it takes one of `T::Value`, which generic code makes the same with the bound
+///   `T: Flat<Value = T>`; one for a field of plain data marked `#[flat(into)]` takes
+///   `impl Into<FieldType>`;
 /// - for structs with fields, `XInit`, next to `X`: the same builders as the fields of a struct,
 ///   named and in any order (`XInit { name: "f", blocks: () }`), which writes what `X::new`
 ///   writes, with the same machine code;
@@ -495,8 +500,10 @@ pub use region::Region;
 pub use storage::{Buf, Storage, Word};
 
 /// The handle of a place holding a `T` in a region of the storage `S`, during the edit `'e`:
-/// `&mut Edit<'e, T>` (of a region in the default storage) is what
-/// [`Region::edit`], field methods and `at` on a list return.
+/// what [`Region::edit`], field methods and `at` on a list return.
+///
+/// They return it as `&mut Edit<'e, T>` (of a region in the default storage), and for plain data
+/// behind a [`Plain`].
 ///
 /// Both lifetimes can be left out in a function that only takes a handle; one that returns a
 /// handle or an [`Old`] names them, as in

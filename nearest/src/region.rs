@@ -124,8 +124,8 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// The handle of the root, for edits in place. `'e`, the borrow of the region, is the edit:
   /// handles and moved values ([`Old`](crate::Old)) of the edit live at most that long.
   ///
-  /// Every field has a method of the same name that returns its handle; plain data is a real
-  /// `&mut`.
+  /// Every field has a method of the same name that returns its handle; plain data comes as a
+  /// [`Plain`](crate::Plain), which reads and writes as a `&mut` does.
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -173,10 +173,11 @@ impl<T: Flat, S: Storage> Region<T, S> {
     unsafe { Bump::grow(&raw mut self.bump, end, end) };
   }
 
-  /// The bytes in use, borrowed: the value, what it reaches, and what edits left behind. `None`
-  /// if some of them may not be initialized: after a `&mut` to a type with padding was handed
-  /// out (`*e.field() = ..` of such a type, a list of them as a slice, or a pinned view), since
-  /// an assignment through it writes the padding as uninitialized bytes. It allocates nothing.
+  /// The bytes in use, borrowed: the value, what it reaches, and what edits left behind. `None` if
+  /// some of them may not be initialized: after an edit handed out a `&mut` that can reach padding
+  /// (a value of a type with padding (`*e.field() = ..`), a list of them as a slice, or a pinned
+  /// view of a type with padding or pointers), since an assignment through it writes the padding as
+  /// uninitialized bytes. It allocates nothing.
   ///
   /// The bytes load back as a region if [`view`](crate::view) accepts them: if their pointees are
   /// in the order of a copy (see [`from_bytes_in`](Self::from_bytes_in)), and its check does not

@@ -219,7 +219,7 @@ defaults to `2^(8 * size - 1) - 8`, the largest multiple of 8 of a signed intege
 
 `Near<T, O>` derives `puns::Pun` (`near.rs`): a `repr(transparent)` struct of its offset, an
 `InPlace<O::NonZero>` (so zero is not a `Near`, and `puns` makes no `Near`), with a named eager
-aim, `#[pun(pointer(mut pointee: <T as Pointee<O>>::Pointee))]`: the pointee starts
+aim, `#[pun(pointer(pointee: <T as Pointee<O>>::Pointee))]`: the pointee starts
 at the address of the pointer plus the offset, read as the layout of `O::NonZero` says.
 `aim::Pointee<O>` maps the `T` of the three pointers to their pointees, `puns::Pointee` types:
 
@@ -377,7 +377,7 @@ Only what cannot be known before:
   usual.
 - **Bytes.** `len <= cap <= max` (the limit) and `cap` at most the bytes of the storage, also while
   unwinding; `[len, cap)` is zero, and the bytes past `cap` anything; `[0, len)` is initialized
-  while `init` holds, which only a `&mut` to a type with padding clears (see Bytes).
+  while `init` holds, which a `&mut` that can reach padding clears (see Bytes).
 - **Unsafe code.** `pub(crate)` never relaxes a safety precondition: a function that has one is
   an `unsafe fn`, whatever its visibility.
 
@@ -460,7 +460,7 @@ Beside them:
 - plain `T` (numbers, `bool`, `char`, `NonZero`, `puns::num`, arrays of them): `Place<'e, T>`,
   given as `Plain`;
 - `#[flat]` struct: generated; a method per field;
-- `#[flat]` enum: generated; `as_mut`;
+- `#[flat]` enum: generated; `as_mut`, if a variant has fields;
 - `Near<[T]>`: `Place<'e, Near<[T]>>`; the operations of a list (see Lists);
 - `Option<Near<T>>`: `Place<'e, Option<Near<T>>>`; `as_mut() -> Option<T::Ref<'_, 'e, S>>`,
   `insert(x) -> T::Ref<'_, 'e, S>`, `take() -> Option<Old<'e, T, S>>`;
@@ -498,9 +498,10 @@ For a type `X`, `#[flat]` emits, inside `const _: () = { .. }`, the `Flat` impl 
 `store` and `shift`: see Mechanics), the constructors, the handle `__NearestEdit<'e, .., S>`, for
 the storage `S` of the region (`set`, `replace`, `update`, `pin`, `Handle`, a method per struct
 field returning the field's `Ref`, `as_mut` for enums, `Deref`, `DerefMut` under `for<'a> X: Copy`),
-a builder struct per variant with fields, and `X::project`; next to `X`, with its visibility,
-`XPin<'a>`, for a struct with fields `XInit<..>`, and for an enum with fields `XMut<'a, 'e, S>` (an
-item of the user's with one of those names is a duplicate definition).
+a builder struct per variant with fields, and for a type with fields `X::project`; next to `X`, with
+its visibility, for a type with fields `XPin<'a>`, for a struct with fields `XInit<..>`, and for an
+enum with fields `XMut<'a, 'e, S>` (an item of the user's with one of those names is a duplicate
+definition).
 
 - Constructors: `X::new(fields..)` for a struct; one function per variant with fields, in snake
   case. They return `impl Emit<X>` (see Building): `new` an `XInit` of its parameters, and the
@@ -515,10 +516,9 @@ item of the user's with one of those names is a duplicate definition).
   does: the same machine code (an `XInit` and `X::new` of the same fields compile to identical
   functions), and the same bytes (`init_structs_name_the_fields`). The names are the point: a
   struct of seven fields (`Function` of `examples/ir.rs`) reads as a literal.
-- Field methods are named after the field (`_0`, `_1`, .. for tuple fields), have its
-  visibility and return `&mut Edit<'e, FieldType>`. Names the code uses itself get a trailing
-  underscore: fields `set`, `replace`, `pin`, `update`; the constructor of a variant `Project`
-  is `project_`.
+- Field methods are named after the field (`_0`, `_1`, .. for tuple fields), have its visibility and
+  return the `Ref` of the field. Names the code uses itself get a trailing underscore: fields `set`,
+  `replace`, `pin`, `update`; the constructor of a variant `Project` is `project_`.
 - `#[flat(rename = "name")]` on a variant with fields names its constructor: not `project` and
   not another constructor's name; two variants whose constructors collide are an error until one
   is renamed. A unit variant, a field or the type take no `rename`.
@@ -616,7 +616,8 @@ The type of the field decides, so it may be written with an alias. The macro rea
 the text: a field written `T`, `Near<T>` or `Near<T, O>`, with `T` a type parameter, takes an
 `impl Emit<T>`, since the argument infers `T` only where the parameter names it. Rust does not find
 `T` from `<Near<T> as Flat>::Value` (E0283), so behind an alias, such as a field `Ptr<T>`, the call
-names the type: `X::<u64>::new(5)`.
+names the type: `X::<u64>::new(5)`. The parameter is then a builder of `T::Value`, so code generic
+over `T` bounds it by `Flat<Value = T>`.
 
 A list built from an iterator reserves its size hint's lower bound; if the iterator yields
 another count, the list keeps its real capacity (or grows) and the region holds it as it is.
@@ -795,8 +796,8 @@ loaders of 0.8.1 accepted, whose results were those of 0.7.
   invalid, not bulk numbers: a large mapped table is ready at once.
 - The bytes hold the layout of the target, its values in the byte order of their types, and
   distances and lengths as their `Offset` writes them (native-endian for `i16`, `i32`, `i64`);
-  no header, no version in the bytes. A build with the same layout reads back what `as_bytes`
-  gave.
+  no header, no version in the bytes. A build with the same layout reads back what `as_bytes` gave
+  and `view` accepts.
 - With `serde`, a region serializes as its bytes (`serialize_bytes` of `as_bytes` if `view`
   accepts them, or else of a copy, `Region::new(&*r)`, and `ser::Error::custom` if `view` refuses
   the copy too), and deserializes through `from_bytes_in`

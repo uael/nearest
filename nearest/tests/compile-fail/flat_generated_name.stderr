@@ -1,14 +1,14 @@
-error[E0277]: the trait bound `impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>()] as ::nearest::Flat>::Value>: Emit<[u8; 8]>` is not satisfied
+error[E0277]: the trait bound `impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>() /     size_of::<usize>()] as ::nearest::Flat>::Value>: Emit<[u8; 1]>` is not satisfied
   --> tests/compile-fail/flat_generated_name.rs:15:1
    |
 15 | #[flat]
    | ^^^^^^^
    | |
    | unsatisfied trait bound
-   | return type was inferred to be `HandleInit<impl ::nearest::Emit<<u32 as ::nearest::Flat>::Value>, impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>()] as ::nearest::Flat>::Value>>` here
+   | return type was inferred to be `HandleInit<impl ::nearest::Emit<<u32 as ::nearest::Flat>::Value>, impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>() /     size_of::<usize>()] as ::nearest::Flat>::Value>>` here
    |
-   = help: the trait `Emit<[u8; 8]>` is not implemented for `impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>()] as ::nearest::Flat>::Value>`
-note: required for `HandleInit<impl ::nearest::Emit<<u32 as ::nearest::Flat>::Value>, impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>()] as ::nearest::Flat>::Value>>` to implement `Emit<Handle>`
+   = help: the trait `Emit<[u8; 1]>` is not implemented for `impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>() /     size_of::<usize>()] as ::nearest::Flat>::Value>`
+note: required for `HandleInit<impl ::nearest::Emit<<u32 as ::nearest::Flat>::Value>, impl ::nearest::Emit<<[u8; size_of::<&__NearestEdit<Buf<Global>>>() /     size_of::<usize>()] as ::nearest::Flat>::Value>>` to implement `Emit<Handle>`
   --> tests/compile-fail/flat_generated_name.rs:15:1
    |
 15 | #[flat]
@@ -27,6 +27,6 @@ error[E0308]: mismatched types
   --> tests/compile-fail/flat_generated_name.rs:15:1
    |
 15 | #[flat]
-   | ^^^^^^^ expected an array with a size of 8, found one with a size of 16
+   | ^^^^^^^ expected an array with a size of 1, found one with a size of 2
    |
    = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)

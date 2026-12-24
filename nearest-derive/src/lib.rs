@@ -146,8 +146,10 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
   // of the field or, for a `Near<X>`, of the `X` that it allocates.
   let param = |f: &Field, into: bool, p: &Ident| {
     let ty = &f.ty;
-    let is_param =
-      |ty: &Type| matches!(ty, Type::Path(x) if type_params.iter().any(|t| x.path.is_ident(*t)));
+    let is_param = |ty: &Type| match bare(ty) {
+      Type::Path(x) => type_params.iter().any(|t| x.path.is_ident(*t)),
+      _ => false,
+    };
     match near_pointee(ty) {
       _ if into => {
         (quote!(::core::convert::Into<#ty>), quote!(::core::convert::Into::<#ty>::into(#p)))
@@ -778,15 +780,19 @@ fn is_pointer(ty: &Type) -> bool {
   near_pointee(ty).or_else(|| type_arg(ty, "Option", 1).and_then(near_pointee)).is_some()
 }
 
+/// `ty` without the parentheses around it, and without the group that a macro puts around it.
+fn bare(ty: &Type) -> &Type {
+  match ty {
+    Type::Group(g) => bare(&g.elem),
+    Type::Paren(p) => bare(&p.elem),
+    ty => ty,
+  }
+}
+
 /// `X` if `ty` is written `name<X, ..>`: any path ending in `name` with at least one and at most
 /// `most` type arguments.
 fn type_arg<'t>(ty: &'t Type, name: &str, most: usize) -> Option<&'t Type> {
-  let ty = match ty {
-    Type::Group(g) => &*g.elem,
-    Type::Paren(p) => &*p.elem,
-    ty => ty,
-  };
-  let Type::Path(p) = ty else { return None };
+  let Type::Path(p) = bare(ty) else { return None };
   let last = p.path.segments.last()?;
   match &last.arguments {
     PathArguments::AngleBracketed(a)
