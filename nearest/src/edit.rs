@@ -25,7 +25,7 @@ use crate::{
 /// | It holds | It reads as | Its other methods |
 /// |---|---|---|
 /// | plain data, as [`Flat`](crate::Flat) lists it: a number, a `bool`, a `char`, a `NonZero` | the value, which it also writes | |
-/// | `Near<[T], O>` | `[T]`, which it also writes if `T` is plain data | `push`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at` |
+/// | `Near<[T], O>` | `[T]`, which it also writes if `T` is plain data | `push`, `extend`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at` |
 /// | `Near<str, O>` | `str` | |
 /// | `[T; N]` | the array, which it also writes if `T` is plain data | `at` |
 /// | `Option<Near<T, O>>` | the `Option` | `as_mut`, `insert`, `take` |
@@ -573,8 +573,9 @@ unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
 
 /// The operations of a list.
 ///
-/// A new element moves a full list to a new block with twice the room, for at least 4 elements. The
-/// old block stays in the region until you compact it. The other operations move elements within
+/// A full list grows where it is if nothing stands after it in the region, as when one list is built
+/// at a time. Any other one moves to a new block with twice the room, for at least 4 elements, and
+/// its old block stays in the region until you compact it. The other operations move elements within
 /// the block.
 impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
   /// The buffer, and the list as it is now.
@@ -592,7 +593,7 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
     // SAFETY: `list` is the list the handle points to; if it moved, the handle's pointer is
     // aimed at the new block, which has all the elements.
     unsafe {
-      if list.reserve::<T, S>(&mut sink) {
+      if list.reserve::<T, S>(&mut sink, 1, 0) {
         sink.link::<O>(self.position(), list.head);
       }
     }
@@ -861,6 +862,42 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
     let (buf, list) = self.list();
     // SAFETY: a valid element; the new handle borrows this one.
     (index < list.len).then(|| unsafe { T::reference(T::edit(buf, list.elem::<T>(index))) })
+  }
+}
+
+/// Appends the items of an iterator to a list.
+///
+/// The list grows once for as many items as the lower bound of the iterator's `size_hint` says, and
+/// as [`push`](Place::push) does for the others. If the iterator panics, the list keeps the elements
+/// that it had.
+///
+/// # Examples
+///
+/// ```
+/// use nearest::{Near, Region, flat};
+///
+/// #[flat]
+/// struct Block { params: Near<[u32]>, names: Near<[Near<str>]> }
+///
+/// let mut r = Region::new(Block::new([1], ()));
+/// let block = r.edit();
+/// block.params().extend([2, 3]);
+/// block.names().extend(["a", "b"]);
+/// assert_eq!((&r.params[..], &*r.names[1]), (&[1, 2, 3][..], "b"));
+/// ```
+impl<'e, T: Flat, O: Offset, S: Storage + 'e, E: Emit<T>> Extend<E> for Place<'e, Near<[T], O>, S> {
+  fn extend<I: IntoIterator<Item = E>>(&mut self, items: I) {
+    let items = items.into_iter();
+    let (buf, mut list) = self.list();
+    // SAFETY: `buf` is the edit's `me`, and `list` the list the handle points to. The pointer and
+    // the length are written once every element is: until then they are those of the old list, whose
+    // elements stay where they are.
+    unsafe {
+      let mut sink = Sink::new(buf);
+      list.reserve::<T, S>(&mut sink, items.size_hint().0, 0);
+      list.extend(&mut sink, items);
+      list.finish(&mut sink, self.position());
+    }
   }
 }
 

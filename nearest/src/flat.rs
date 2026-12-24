@@ -1127,7 +1127,10 @@ macro_rules! tuples {
         let list = &mut List::<O>::new::<T, _>(sink, 0 $(+ { let _ = &$x; 1 })*);
         // SAFETY: a new block, filled by `push`.
         unsafe {
-          $(list.push(sink, $x);)*
+          $(
+            $x.emit(sink, list.elem::<T>(list.len));
+            list.len += 1;
+          )*
           list.finish(sink, at);
         }
       }
@@ -1212,17 +1215,38 @@ impl<O: Offset> List<O> {
     self.head + size_of::<O>() + i * size_of::<T>()
   }
 
-  /// Makes room for one more element. A full list moves to a new block of twice the capacity
-  /// (at least 4), whose header gets the length; the old block becomes garbage. Returns whether
-  /// the list moved.
+  /// Makes room for `more` elements. A list at the end of the buffer grows where it is, by what it
+  /// lacks, or by `ahead` elements if the buffer has the room for them. Any other one moves to a new
+  /// block of twice the capacity at least, whose header gets the length; the old block becomes
+  /// garbage. Returns whether the list moved.
   ///
   /// # Safety
   /// `self` is a block of `T`s in the sink's buffer whose first `len` elements are valid.
-  pub unsafe fn reserve<T: Flat, S: Storage>(&mut self, sink: &mut Sink<S>) -> bool {
-    if self.len < self.cap {
+  pub unsafe fn reserve<T: Flat, S: Storage>(
+    &mut self,
+    sink: &mut Sink<S>,
+    more: usize,
+    ahead: usize,
+  ) -> bool {
+    let lacks = more.saturating_sub(self.cap - self.len);
+    if lacks == 0 {
       return false;
     }
-    let cap = (self.cap * 2).max(4);
+    let end = self.elem::<T>(self.cap);
+    // SAFETY: the sink's buffer is live; each access ends with its statement.
+    let (last, room) = unsafe { ((*sink.buf).len == end, (*sink.buf).cap.saturating_sub(end)) };
+    if last {
+      let n = lacks.max(ahead.min(room / size_of::<T>()));
+      // SAFETY: as above. The new bytes are those after the block, where the elements are aligned as
+      // in it, and the capacity fits an `O` because the block is within the region.
+      unsafe {
+        Bump::alloc(sink.buf, n.saturating_mul(size_of::<T>()), 1, 0);
+        self.cap += n;
+        sink.write_len::<O>(self.head - size_of::<O>(), self.cap);
+      }
+      return false;
+    }
+    let cap = (self.cap * 2).max(self.len.saturating_add(more)).max(4);
     let new = Self::new::<T, _>(sink, cap);
     // SAFETY: per the caller, and the new block has room for the elements.
     unsafe {
@@ -1233,28 +1257,17 @@ impl<O: Offset> List<O> {
     true
   }
 
-  /// Appends `item`, growing the block if it is full.
+  /// Appends the items. The room that it takes ahead, for items that do not come, goes back to the
+  /// buffer if nothing stands after the list.
   ///
   /// # Safety
   /// As for [`reserve`](Self::reserve).
-  unsafe fn push<T: Flat, S: Storage>(&mut self, sink: &mut Sink<S>, item: impl Emit<T>) {
-    // SAFETY: per the caller; element `len` is within the room.
-    unsafe {
-      self.reserve::<T, _>(sink);
-      item.emit(sink, self.elem::<T>(self.len));
-    }
-    self.len += 1;
-  }
-
-  /// Appends the items.
-  ///
-  /// # Safety
-  /// As for [`reserve`](Self::reserve).
-  unsafe fn extend<T: Flat, S: Storage>(
+  pub unsafe fn extend<T: Flat, S: Storage>(
     &mut self,
     sink: &mut Sink<S>,
     mut items: impl Iterator<Item: Emit<T>>,
   ) {
+    let cap = self.cap;
     loop {
       // Fast path: fill the room in one internal iteration, with no growth check. Plain values
       // are written straight through `base`, which is read again after anything else, since
@@ -1280,11 +1293,24 @@ impl<O: Offset> List<O> {
       });
       self.len += n;
       if self.len < self.cap {
-        return;
+        break;
       }
-      let Some(item) = items.next() else { return };
-      // SAFETY: per the caller.
-      unsafe { self.push(sink, item) };
+      let Some(item) = items.next() else { break };
+      // SAFETY: per the caller; then element `len` is within the room.
+      unsafe {
+        self.reserve::<T, _>(sink, 1, self.cap.max(4));
+        item.emit(sink, self.elem::<T>(self.len));
+      }
+      self.len += 1;
+    }
+    // SAFETY: the sink's buffer is live. If the list grew here, it filled the room that it had
+    // before, and nothing was written into the rest of the new one, which is still zero.
+    unsafe {
+      if self.len < self.cap && cap < self.cap && self.elem::<T>(self.cap) == (*sink.buf).len {
+        (*sink.buf).len = self.elem::<T>(self.len);
+        self.cap = self.len;
+        sink.write_len::<O>(self.head - size_of::<O>(), self.cap);
+      }
     }
   }
 

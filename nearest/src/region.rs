@@ -281,9 +281,9 @@ impl<T: Flat, S: Storage> Region<T, S> {
   ///
   /// The bytes are copied into the storage, from any address, and checked there as
   /// [`view`](crate::view) checks them. Nothing is rearranged, and edits append after them. The
-  /// first element that is added to a loaded list moves the list to a new block, because the bytes
-  /// after its elements may belong to another value. [`as_bytes`](Self::as_bytes) says which
-  /// regions have bytes that load.
+  /// first element that is added to a loaded list moves the list to a new block, unless the bytes
+  /// end with the list, because those after its elements may belong to another value.
+  /// [`as_bytes`](Self::as_bytes) says which regions have bytes that load.
   ///
   /// # Errors
   ///

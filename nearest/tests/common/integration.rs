@@ -571,12 +571,16 @@ fn layout() {
   assert_eq!(words(l.as_bytes().unwrap()), [8, 2, 2, 7, 8]);
   let s = region(Lst::<Near<str>>::new(["ab"]));
   assert_eq!(words(&s.as_bytes().unwrap()[..16]), [8, 1, 1, 4]);
-  // A pushed list moves to a block with spare capacity, after the old one; a copy has neither.
+  // A pushed list grows where it is if it is at the end. Any other one moves there, to a block with
+  // spare capacity; a copy has neither.
   let mut l = l;
   l.edit().push(9);
-  assert_eq!(l.byte_len(), 20 + 8 + 4 * 4);
-  assert_eq!(words(&l.as_bytes().unwrap()[20..]), [4, 3, 7, 8, 9, 0]);
-  assert_eq!(words(&compact_bytes(&l)), [8, 3, 3, 7, 8, 9]);
+  assert_eq!(words(l.as_bytes().unwrap()), [8, 3, 3, 7, 8, 9]);
+  let mut l = region(Lst::<Near<[u32]>>::new(([7, 8], [1])));
+  l.edit().items().at(0).push(9);
+  let (end, copy) = ([4, 3, 7, 8, 9, 0], [8, 2, 2, 12, 28, 3, 3, 7, 8, 9, 1, 1, 1]);
+  assert_eq!(words(&l.as_bytes().unwrap()[48..]), end);
+  assert_eq!(words(&compact_bytes(&l)), copy);
 }
 
 /// The bytes of a region are all initialized until a `&mut` that reaches a type with padding is
@@ -1138,6 +1142,77 @@ fn fails(f: impl FnOnce()) {
   assert!(catch_unwind(AssertUnwindSafe(f)).is_err());
 }
 
+/// A list at the end of its region grows where it is, by what is added to it. So a region that is
+/// built one list at a time is as small as its copy, whatever its iterators know.
+#[test]
+fn a_list_at_the_end_grows_where_it_is() {
+  let some = |n: u32| (0..n).filter(|_| true);
+  let lists = (Near::from_iter(some(100)), Near::from_iter(some(5)));
+  let mut r = region(Lst::<Near<[u32]>>::new(lists));
+  let len = r.byte_len();
+  assert_eq!(region(&*r).byte_len(), len);
+  let last = r.edit().items().at(1);
+  last.push(5);
+  last.insert(0, 9);
+  last.extend(some(3));
+  assert_eq!(r.byte_len(), len + 5 * size_of::<u32>());
+  // The first one moves to the end, and is the one that grows then.
+  let first = r.edit().items().at(0);
+  first.extend([100, 101]);
+  first.extend(102..300);
+  let len = r.byte_len();
+  r.edit().items().at(0).push(300);
+  assert_eq!(r.byte_len(), len + size_of::<u32>());
+  assert!(r.items[0].iter().copied().eq(0..=300));
+  assert_eq!(r.items[1][..], [9, 0, 1, 2, 3, 4, 5, 0, 1, 2]);
+  // The last list of a loaded region too, whose bytes end with it.
+  let mut back = Region::<Lst<Near<[u32]>>>::load(&compact_bytes(&r)).unwrap();
+  let len = back.byte_len();
+  back.edit().items().at(1).push(3);
+  back.edit().items().at(1).push(4);
+  assert_eq!(back.byte_len(), len + 2 * size_of::<u32>());
+  assert_eq!(back.items[1][7..], [0, 1, 2, 3, 4]);
+}
+
+/// The room that a list gives back is zero, so it keeps the one that held elements before.
+#[test]
+fn a_list_keeps_the_room_that_it_used() {
+  #[flat]
+  #[derive(Clone, Copy)]
+  struct Pad(u8, u32);
+  #[flat]
+  struct Lists {
+    pads: Near<[Pad]>,
+    last: Near<[u32]>,
+  }
+  let mut r = region(Lists::new((), [u32::MAX; 4]));
+  let lists = r.edit();
+  lists.last().truncate(1);
+  lists.last().extend([0; 0]);
+  lists.pads().push(Pad(1, 2));
+  // The padding of the new element, in a block with room for 4.
+  let image = r.as_bytes().unwrap();
+  let pad = &image[image.len() - 4 * size_of::<Pad>()..];
+  assert_eq!(pad[..size_of::<u32>()], [1, 0, 0, 0]);
+}
+
+/// A list takes all the items of an iterator, whatever they are, or none if it panics.
+#[test]
+fn a_list_takes_the_items_of_an_iterator() {
+  let mut r = region(Lst::<Near<[Near<str>]>>::new((["a", "b"], ["c"], ["d"])));
+  let lists = r.edit().items();
+  let moved = [0, 0].map(|i| lists.at(0).remove(i));
+  lists.at(1).extend(moved);
+  for i in 0..3 {
+    let panics = |s| if s == "z" { panic!("boom") } else { s };
+    fails(|| lists.at(i).extend(["x", "y", "z"].into_iter().map(panics)));
+    fails(|| lists.at(i).extend(["x", "y", "z"].into_iter().filter(|_| true).map(panics)));
+  }
+  lists.at(2).extend(["e", "f", "g", "h", "i"].into_iter().filter(|s| *s != "g"));
+  let show = |names: &Near<[Near<str>]>| names.iter().map(|s| &**s).collect::<String>();
+  assert_eq!(r.items.iter().map(show).collect::<Vec<_>>(), ["", "cab", "defhi"]);
+}
+
 #[test]
 fn a_panic_leaves_the_old_value() {
   let mut r = region(Expr::neg(Expr::Lit(7)));
@@ -1386,8 +1461,8 @@ fn builders_write_the_compact_image() {
     NonZero::new(1).unwrap(),
     NonZero::new(2).unwrap(),
   )));
-  // A list whose iterator lied about its length: spare room, or a list that moved as it grew,
-  // leaving its first block behind. Its elements hold no pointers, so both load.
+  // A list whose iterator lied about its length: spare room, or a list that grew. Its elements hold
+  // no pointers, so both load.
   for (n, hint) in [(3, 1000), (40, 3)] {
     let mut r = region(Inst::new(0, Near::from_iter(Liar { n, hint })));
     assert!(Region::<Inst>::load(r.as_bytes().unwrap()).is_ok());

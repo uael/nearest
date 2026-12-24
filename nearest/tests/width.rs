@@ -408,8 +408,9 @@ fn the_size_limit_panics_and_leaves_a_valid_region() {
       r.edit().push(i);
     }
   }));
+  // The list is at the end, where it grows until nothing is left.
   assert!(full.is_err());
-  assert!(r.byte_len() > LIMIT / 2 && r.byte_len() <= LIMIT);
+  assert_eq!(r.byte_len(), LIMIT);
   assert_eq!(r[..10], (0..10).collect::<Vec<_>>());
   let before = r.to_vec();
   assert!(r[10..].iter().copied().eq(0..before.len() as u32 - 10));

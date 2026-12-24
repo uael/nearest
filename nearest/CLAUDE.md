@@ -80,10 +80,10 @@ up from below it stays below it. `REACH` and `LIMIT` are `u64`, so that the rule
 every target: an `i64` pointer to an `i32` one is refused on 32 bits too, where both reach 2 GiB.
 
 **The elements of a list are aligned** by position, and so by address. A block comes from
-`List::new` (a builder, a push past the capacity, a copy) or from a load, where `puns` checks the
-alignment of the aim. Every other operation moves elements within a block or re-aims the pointer to
-it, and a clone keeps the positions. `the_elements_of_a_list_are_aligned_as_declared`
-(`tests/layouts.rs`) makes a list each such way.
+`List::new` (a builder, a list that moves as it grows, a copy) or from a load, where `puns` checks
+the alignment of the aim. Every other operation moves elements within a block, makes the block
+longer or re-aims the pointer to it, and a clone keeps the positions.
+`the_elements_of_a_list_are_aligned_as_declared` (`tests/layouts.rs`) makes a list each such way.
 
 ## Offsets
 
@@ -183,9 +183,9 @@ the only moves are `Old` (affine, one use) and list operations.
 
 ### An edit only appends
 
-Nothing in the buffer is freed, and bytes no longer reachable from the root are never written again,
-but for the spare room of a list, into which no `Old` leads. Positions stay valid when the buffer
-grows. So an `Old` stays intact, with all it points to, for the whole edit.
+Nothing that held a value is freed, and bytes no longer reachable from the root are never written
+again, but for the spare room of a list, into which no `Old` leads. Positions stay valid when the
+buffer grows. So an `Old` stays intact, with all it points to, for the whole edit.
 
 ### Copies and moves
 
@@ -354,12 +354,20 @@ refused on a field written as a pointer.
 
 ## Lists
 
-`push` writes the element into spare room, then the length. A full list moves to a new block, and
-its pointer is aimed again. `insert`, `remove`, `swap` and `retain` move elements within the block.
-`remove` moves the element to fresh bytes first, for its `Old`.
+`push` writes the element into spare room, then the length. `insert`, `remove`, `swap` and `retain`
+move elements within the block. `remove` moves the element to fresh bytes first, for its `Old`.
 
-A list built from an iterator reserves the lower bound of its size hint. If the iterator yields
-another count, the list keeps its spare room, or moves as it grows.
+A full list whose block is the last thing in the buffer grows there, by the one element that a
+`push` adds: since nothing moves, room for more would save nothing, and a storage that does not grow
+is used to its last byte. Any other full list moves to a new block of twice the capacity, and its
+pointer is aimed again.
+
+A list that takes the items of an iterator (a builder, `extend`) reserves the lower bound of the
+size hint. For the items after it, a list at the end takes as much room again as it has, as far as
+that room is zeroed already, and gives back what it did not fill (`List::extend`). It gives back
+only what it took in this call, which is still zero, as [the bytes in use](#the-bytes-in-use) need:
+the room that it had before can hold elements that left it. If the iterator yields less than its
+hint, the list keeps its spare room.
 
 ## The pinned view
 
@@ -432,7 +440,7 @@ types. It has no header and no version.
   instantiated anyway, and for `view` that of the default, or of an empty array without `alloc`.
 - **The capacity of a loaded list is not trusted** (`List::read`): the check claims the elements in
   use, so the room after them can hold other values. Such a list is full, and its first push moves
-  it.
+  it, unless the bytes end with it.
 - **`from_bytes_in`** copies first and checks the copy, so that the bytes may have any alignment.
   Its `unsafe` steps are that copy and the slice of the copied bytes. `view` has none.
 - **The depth of the data** costs no recursion, and a check takes no memory from its caller. `puns`
