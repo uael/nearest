@@ -102,7 +102,7 @@ region.edit().update(Expr::neg);
 assert!(matches!(&*region, Expr::Neg(sum) if matches!(**sum, Expr::Add(..))));
 ```
 
-Edits only append to the buffer. What a region no longer reaches stays there until you compact it:
+An edit frees nothing. What a region no longer reaches stays in its buffer until you compact it:
 `Region::new(&*region)` copies what the region still reaches into a new one.
 
 ### Borrowing several fields at once

@@ -249,8 +249,8 @@ impl<T: Flat, S: Storage> Region<T, S> {
   ///   of a type with padding or pointers. An assignment through it can leave the padding
   ///   uninitialized.
   /// - A loader wants the pointees in the order in which a copy writes them. An edit can put one
-  ///   out of this order, and so can a list built from an iterator with more items than its
-  ///   `size_hint` says. [`view`](crate::view) tells whether the bytes load.
+  ///   out of this order, and so can an iterator with more items than its `size_hint` says, if these
+  ///   have pointees of their own. [`view`](crate::view) tells whether the bytes load.
   ///
   /// # Examples
   ///

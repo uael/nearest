@@ -904,7 +904,7 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 ///
 /// | It writes | It is |
 /// |---|---|
-/// | any `T` | a `T`, a `&T` of any region, which is copied with what it points to, or an [`Old<'_, T>`](crate::Old), which moves |
+/// | any `T` | a `T`, a `&T`, which is copied with what it points to, or an [`Old<'_, T>`](crate::Old), which moves |
 /// | `Near<T, O>` | [`Near::new(e)`](Near::new) |
 /// | `Option<Near<T, O>>` | `None`, or [`option(o)`](option) of an `Option` of a builder |
 /// | `Near<[T], O>` | an array, a tuple of up to 16 elements, `()`, a `&[T]`, or [`Near::from_iter(iter)`](Near::from_iter) |
