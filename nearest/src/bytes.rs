@@ -7,8 +7,11 @@ use crate::{
   flat::{Sink, fits, limit},
 };
 
-/// Why bytes could not be loaded: the error of [`view`] and
-/// [`Region::from_bytes_in`](crate::Region::from_bytes_in).
+/// Why bytes could not be loaded.
+///
+/// [`view`] and the loaders of a [`Region`](crate::Region) return it.
+///
+/// # Examples
 ///
 /// ```
 /// use core::mem::MaybeUninit;
@@ -30,9 +33,12 @@ use crate::{
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
-  /// The bytes are not the image of a valid value: what the check of `puns` found
-  /// ([`puns::from_head`]). [`puns::Error::Size`] also for bytes longer than the limit of the
-  /// root (see [`Offset`](crate::Offset)).
+  /// The bytes could not be read as a valid value.
+  ///
+  /// It holds what the check of `puns` found. [`puns::Error::Alignment`] is about the address of
+  /// the bytes, and [`puns::Error::Limit`] says that the check stopped, not that they are wrong.
+  /// [`puns::Error::Size`] also stands for bytes longer than what the pointers of the root reach
+  /// (see [`Offset`](crate::Offset#width)).
   Invalid(puns::Error),
   /// The storage did not give the bytes of the region.
   Alloc,
@@ -49,14 +55,60 @@ impl fmt::Display for Error {
 
 impl core::error::Error for Error {}
 
-/// The value at the start of `bytes`, read in place, for example from a memory-mapped file.
+/// Checks that `bytes` start with a valid `T`, and reads it where it is.
 ///
-/// The check is the one of `puns` ([`puns::from_head`]): the slice aligned for `T`, every value
-/// and every pointee valid, each pointee within the bytes and aligned for it, the pointees in the
-/// order of a copy, each after everything before it. Bytes that no pointer reaches are allowed,
-/// after the value or between pointees. So two pointers to one pointee, a pointee that overlaps a
-/// value, and a cycle are refused. It is `const`, and takes no memory: the pointees that wait for
-/// their check are kept in its own frame, which bounds them (see Errors).
+/// Nothing is copied, so this is the way to read a memory-mapped file. The address must be aligned
+/// for `T`: a multiple of 8 always is.
+///
+/// The check is the one of [`puns::from_head`]. Every value must be valid, and every pointee within
+/// the bytes, aligned, and in the order in which a copy writes them: depth first, the fields in the
+/// order of their declaration and the elements of a list one after the other. Each pointee starts
+/// after all that comes before it in this order, so it has one pointer, and overlaps no other
+/// value. Bytes that no pointer reaches are allowed. No bytes make the check panic.
+///
+/// # Reading an old version
+///
+/// The bytes hold no version number: they are checked as the `T` that is asked for. So a program
+/// reads the bytes that its last version saved, as long as they are a value of the new type. An
+/// enum can have more variants at its end, if its size and its alignment stay the same:
+///
+/// ```
+/// use nearest::{Error, Near, Region, flat, puns::Error::Validity, view};
+///
+/// #[flat]
+/// enum OldExpr { Lit(i64), Neg(Near<OldExpr>) }
+///
+/// #[flat]
+/// enum Expr { Lit(i64), Neg(Near<Expr>), Abs(Near<Expr>) }
+///
+/// let old = Region::new(OldExpr::neg(OldExpr::Lit(2)));
+/// let new: &Expr = view(old.as_bytes().unwrap())?;
+/// assert!(matches!(new, Expr::Neg(e) if matches!(**e, Expr::Lit(2))));
+///
+/// // The old type has no `Abs`: refused at its tag, the first byte.
+/// let abs = Region::new(Expr::abs(Expr::Lit(2)));
+/// let refused = view::<OldExpr>(abs.as_bytes().unwrap()).err();
+/// assert_eq!(refused, Some(Error::Invalid(Validity { at: 0 })));
+/// # Ok::<(), nearest::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// [`Error::Invalid`] with what the check found:
+///
+/// - [`puns::Error::Alignment`] if the address of `bytes` is not aligned for `T`.
+/// - [`puns::Error::Size`] if `bytes` is shorter than a `T`, or longer than what its pointers
+///   reach.
+/// - [`puns::Error::Validity`], with a position, if a value or a pointer is not valid.
+/// - [`puns::Error::Limit`] if the check runs out of room for the pointees that still wait, which
+///   valid bytes can cause too. It allocates nothing, and does not recurse with the depth of the
+///   data: it keeps 64 pointees, and nests the others up to [`puns::AIM_PARTS`] parts of their
+///   layouts. So this depends on the type and on the shape of the data. For `enum Expr { Lit(i64),
+///   Add(Near<Expr>, Near<Expr>) }`, it stops at a sum whose left operand is a sum, 70 deep, each
+///   with a right operand that is a sum 3 deep, and reads one 1,000 deep whose right operands are
+///   sums of two numbers.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -70,16 +122,6 @@ impl core::error::Error for Error {}
 /// assert_eq!(&*msg.body, "hi");
 /// # Ok::<(), nearest::Error>(())
 /// ```
-///
-/// # Errors
-/// [`Error::Invalid`] with what `puns` found if the bytes do not start with a valid `T` (an
-/// address not aligned for `T` is [`puns::Error::Alignment`]), or with [`puns::Error::Size`] if
-/// they are longer than the limit of `T`. [`Error::Invalid`] with [`puns::Error::Limit`] for
-/// bytes whose check would keep more pointees waiting than the 64 entries of its frame, and then
-/// nest past [`puns::AIM_PARTS`] parts the ones that find no entry, valid or not. The parts are
-/// those of the layouts, so the depth depends on the type: for
-/// `enum Expr { Lit(i64), Add(Near<Expr>, Near<Expr>) }`, a sum whose left operand is a sum, 70
-/// deep, each with a right operand that is a sum 3 deep, stops so.
 pub const fn view<T: Flat>(bytes: &[u8]) -> Result<&T, Error> {
   view_in::<T, Probe>(bytes)
 }
@@ -112,8 +154,20 @@ pub const fn view_in<T: Flat, S: Storage>(bytes: &[u8]) -> Result<&T, Error> {
   }
 }
 
-/// [`view`] without the check, for bytes that are trusted, or that the caller checked itself:
-/// nothing is read before the value is used.
+/// Reads the `T` at the start of `bytes`, which are known to be valid, where it is.
+///
+/// This is [`view`] without the check: nothing is read before the value is used.
+///
+/// # Safety
+///
+/// [`view::<T>(bytes)`](view) must return `Ok`, in this build. Reading the value relies on all that
+/// it checks.
+///
+/// Bytes that it accepted are such bytes at every address that is a multiple of 8, in every build
+/// in which `T` and all that it points to have the same layout, byte order, rules and limits. Those
+/// that [`Region::as_bytes`](crate::Region::as_bytes) returns may not be, as it says.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -128,13 +182,6 @@ pub const fn view_in<T: Flat, S: Storage>(bytes: &[u8]) -> Result<&T, Error> {
 /// let msg: &Msg = unsafe { nearest::view_unchecked(bytes) };
 /// assert_eq!(&*msg.body, "hi");
 /// ```
-///
-/// # Safety
-/// [`view::<T>(bytes)`](view) would return `Ok`, in this build: every offset and length is an `O`
-/// that `from_isize` makes (see [`Offset`](crate::Offset)). Bytes that [`view`] accepted, or a
-/// check of the caller's that accepts no more than it, are such bytes in every build with the same
-/// layout of `T`, at an address aligned as a region is. The bytes of
-/// [`Region::as_bytes`](crate::Region::as_bytes) may not be: see there.
 #[must_use]
 pub const unsafe fn view_unchecked<T: Flat>(bytes: &[u8]) -> &T {
   fits::<T>();

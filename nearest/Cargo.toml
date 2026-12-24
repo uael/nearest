@@ -7,7 +7,7 @@ license = "Apache-2.0 OR MIT"
 description = "Self-relative pointer library for region-based allocation"
 repository = "https://github.com/uael/nearest"
 documentation = "https://docs.rs/nearest"
-readme = "../README.md"
+readme = "README.md"
 keywords = ["self-relative", "pointer", "region", "allocation", "arena"]
 categories = ["data-structures", "memory-management"]
 # The specification, for contributors: not shipped.

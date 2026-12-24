@@ -1,4 +1,4 @@
-//! No `&mut` to a pointer from `puns` either (I2): bytes written through it would aim anywhere.
+//! No `&mut` to a pointer from `puns` either: bytes written through it would aim anywhere.
 use nearest::Near;
 
 fn main() {
