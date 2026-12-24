@@ -188,6 +188,41 @@ fn a_storage_grows_only_to_more_bytes() {
   assert_eq!(unsafe { Storage::bytes(&raw const words) }.len(), 16);
 }
 
+/// A clone asks for one block, with the room that the region had for its next edits and not the
+/// room of `reserve`, and zeroes that room when an edit uses it, as the region does.
+#[test]
+fn a_clone_leaves_the_reserved_room() {
+  /// `Moving`, with the size of each block that it gave.
+  #[derive(Clone, Default)]
+  struct Asked(std::rc::Rc<Cell<Vec<usize>>>);
+
+  // SAFETY: every block is one of `Moving`.
+  unsafe impl Allocator for Asked {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+      let mut sizes = self.0.take();
+      sizes.push(layout.size());
+      self.0.set(sizes);
+      Moving.allocate(layout)
+    }
+    unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
+      // SAFETY: a block of `Moving`, which fits `layout`.
+      unsafe { Moving.deallocate(block, layout) }
+    }
+  }
+
+  let asked = Asked::default();
+  let mut r = nearest::Region::new_in(Lst::<u8>::new([1, 2]), nearest::Buf::new(asked.clone()));
+  r.reserve(4096);
+  asked.0.take();
+  let mut copy = r.clone();
+  // The first growth of a region is 64 bytes.
+  assert_eq!(asked.0.take(), [64]);
+  r.edit().items().push(3);
+  copy.edit().items().push(3);
+  assert_eq!((copy.as_bytes(), asked.0.take()), (r.as_bytes(), vec![]));
+  assert_eq!(copy.items[..], [1, 2, 3]);
+}
+
 /// A clone has bytes of its own, in every storage: an edit of the region does not reach it.
 #[test]
 fn a_clone_has_bytes_of_its_own() {

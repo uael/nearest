@@ -324,19 +324,21 @@ impl<S: Storage> Bump<S> {
   }
 }
 
+/// The bytes in use, in a clone of the storage, which is asked for as many bytes as were used up, so
+/// that the copy has the same room for edits: `extend` zeroes it when an edit needs it.
 impl<S: Storage + Clone> Clone for Bump<S> {
   fn clone(&self) -> Self {
-    let Self { len, cap, max, loaded, init, .. } = *self;
-    Self {
-      me: ptr::null(),
-      len,
-      cap,
-      max,
-      loaded,
-      init,
-      busy: false,
-      storage: self.storage.clone(),
+    let mut copy = Self::new(self.storage.clone(), self.max);
+    // SAFETY: `copy` lives, and nothing borrows it; its storage holds at least `self.len` bytes once
+    // `grow` returns, which are its own, so not those of `self`. They are copied as they are,
+    // initialized or not.
+    unsafe {
+      Self::grow(&raw mut copy, self.len, self.cap);
+      ptr::copy_nonoverlapping(self.base(), Self::ptr(&raw mut copy), self.len);
     }
+    (copy.len, copy.cap) = (self.len, self.len);
+    (copy.loaded, copy.init) = (self.loaded, self.init);
+    copy
   }
 }
 

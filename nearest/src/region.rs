@@ -302,9 +302,14 @@ impl<T, S: Storage> Deref for Region<T, S> {
   }
 }
 
-/// A copy of the storage, with its bytes: for a [`Buf`](crate::Buf), all of its block, which may
-/// be twice the bytes in use, or what [`reserve`](Region::reserve) made room for.
-/// `Region::new_in(&*r, storage)` is a copy of what is reachable only.
+/// A copy of the bytes in use, in a clone of the storage: one `memcpy`.
+///
+/// For a [`Buf`](crate::Buf), that is one block, with the room that the region had for its next
+/// edits, but not the one that [`reserve`](Region::reserve) made. `Region::new_in(&*r, storage)` is
+/// a copy of what is reachable only.
+///
+/// # Panics
+/// If the clone of the storage does not give the bytes.
 impl<T, S: Storage + Clone> Clone for Region<T, S> {
   fn clone(&self) -> Self {
     Self { bump: self.bump.clone(), _t: PhantomData }

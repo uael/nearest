@@ -1,7 +1,7 @@
 use core::{
   alloc::{Allocator, Layout},
   mem::MaybeUninit,
-  ptr::{self, NonNull},
+  ptr::NonNull,
 };
 
 use crate::flat::ALIGN;
@@ -44,8 +44,8 @@ use crate::flat::ALIGN;
 /// any, valid for reads, and for writes if `this` allows writes. They are this storage value's
 /// alone: no other value, a clone or a copy of it included, reaches them while it holds them, and
 /// nothing but a pointer from `bytes` reaches them. They keep their content, every byte of it,
-/// while the storage lives, also when it grows or moves, and a clone holds a copy of them, as many
-/// with the same content. They keep their address until the storage grows or moves.
+/// while the storage lives, also when it grows or moves. They keep their address until the storage
+/// grows or moves.
 ///
 /// [`grow`](Self::grow) keeps the content of the bytes there were, whether it adds bytes or not,
 /// and also when it unwinds. A region reads from `bytes` how many there are once it returns.
@@ -149,26 +149,11 @@ impl<A: Allocator> Drop for Buf<A> {
   }
 }
 
-/// A copy of the bytes, in a block of a clone of the allocator.
-///
-/// # Panics
-/// If the allocator does not give the block.
+/// A storage with no block yet, of a clone of the allocator: a clone of a region copies the bytes that
+/// it uses there.
 impl<A: Allocator + Clone> Clone for Buf<A> {
   fn clone(&self) -> Self {
-    let mut copy = Self::new(self.alloc.clone());
-    if !self.block.is_empty() {
-      // SAFETY: the size of the block is that of a valid layout.
-      let block = copy.alloc.allocate(unsafe { layout(self.block.len()) });
-      let block = block.expect("region exceeds what its allocator gives");
-      // SAFETY: both blocks hold `self.block.len()` bytes, and are distinct; the bytes are
-      // copied as they are, initialized or not.
-      unsafe {
-        let (from, to) = (self.block.cast::<u8>(), block.cast::<u8>());
-        ptr::copy_nonoverlapping(from.as_ptr(), to.as_ptr(), self.block.len());
-      }
-      copy.block = NonNull::slice_from_raw_parts(block.cast(), self.block.len());
-    }
-    copy
+    Self::new(self.alloc.clone())
   }
 }
 
