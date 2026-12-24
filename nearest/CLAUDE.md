@@ -254,8 +254,8 @@ provenance of the buffer under Tree Borrows). The pinned view (`as_pin_mut`, `it
 calls `pointee_mut`, one `unsafe` block each, whose `// SAFETY:` is the contract of "Reading a
 pointee" in `aim.rs` (a `Near` owns its pointee alone).
 `Deref` requires only what the read needs, `T: Pun`; `#[flat]` bounds every type parameter of the
-type by `Pun`, so a generic type that derives `Debug` or `PartialEq` over a `Near<T>` reads it
-(`Pair`, `Lst`, `Tree` in `tests/common/integration.rs`, `Boxed` in `tests/layouts.rs`).
+type by `Flat`, a `Pun` type, so a generic type that derives `Debug` or `PartialEq` over a `Near<T>`
+reads it (`Pair`, `Lst`, `Tree` in `tests/common/integration.rs`, `Boxed` in `tests/layouts.rs`).
 
 `Option<Near<..>>` is the `Option` of the pointer, which `puns` lays out as the `Option` of its
 `NonZero`: of a native offset, the niche that `core` documents; of an offset of `puns::num`, the
@@ -470,22 +470,19 @@ and `Plain` default it to `Buf<Global>` with `alloc`.
 
 ## Generated code
 
-On the type itself, `#[flat]` adds `::nearest::puns::Pun` to the bounds of each type parameter, and
+On the type itself, `#[flat]` adds `::nearest::Flat` to the bounds of each type parameter, and
 puts `#[derive(::nearest::puns::Pun)]` and `#[pun(crate = ::nearest::puns, bound())]` (without
 `bound` for a type without type parameters, which `puns` refuses on an enum without fields) first
 (so that the user's `#[pun(..)]` attributes, which it leaves as they are, come after the derive
 that reads them). This is the derive of `puns`, not code of this crate's: the layout of the type is
 what `puns` finds (`#[repr(C)]` for a struct, `#[repr(u8)]` for an enum, as `#[flat]` makes them),
 and every field type must be `Pun` (every `Flat` type is). The bounds of `Pun` are those of the
-type, every type parameter `Pun` among them, which a layout needs, and none that the derive would
-find from the fields (`bound()`): through pointers, the bounds of types that hold each other would
-go round in a circle (a user's `#[pun(bound(..))]` adds to them). The `Pun` bound is on the type,
-not only on the impl of `Pun`, so that the impls that the derives of `core` write (`Debug`, which
-reads the pointees) have it, and the user does not write it: written twice, clippy reports it. Not
-`Flat`: the `Pun` of a type that reads its pointees in such an impl must hold under the bounds that
-the impl has. The impls of `#[flat]` add `::nearest::Flat` to the bounds of each type parameter.
-A derive rather than an
-implementation written by `#[flat]`: the items of `Pun` are `puns`'s own, which it may change,
+type, every type parameter `Flat` among them, and so `Pun`, which a layout needs, and none that the
+derive would find from the fields (`bound()`): through pointers, the bounds of types that hold each
+other would go round in a circle (a user's `#[pun(bound(..))]` adds to them). The bound is on the
+type, not only on the impls of `#[flat]`, so that the impls that the derives of `core` write
+(`Debug`, which reads the pointees) have it, and the user does not write it: written twice, clippy
+reports it. A derive rather than an implementation written by `#[flat]`: the items of `Pun` are `puns`'s own, which it may change,
 and the derive is how it writes them for a struct or an enum. Consequences for a user: a type that
 derives `Pun` itself conflicts, and the field types of a `pub` type must be as visible as it is
 (the derive names them in public associated types). Deriving `Pun` exposes no more than `#[flat]`
