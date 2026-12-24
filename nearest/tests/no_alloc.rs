@@ -52,6 +52,23 @@ fn build_edit_move_and_load() {
   assert!(std::panic::catch_unwind(build).is_err());
 }
 
+/// A list at the end of a storage that does not grow takes all of it.
+#[test]
+fn a_list_fills_the_storage() {
+  let mut r = Region::<Near<[u8], i16>, _>::new_in((), [MaybeUninit::<Word>::uninit(); 4]);
+  let bytes = 4 * size_of::<Word>();
+  let room = u8::try_from(bytes - 3 * size_of::<i16>()).unwrap();
+  for i in 0..room {
+    r.edit().push(i);
+  }
+  assert_eq!(r.byte_len(), bytes);
+  let more = std::panic::AssertUnwindSafe(|| {
+    r.edit().push(room);
+  });
+  assert!(std::panic::catch_unwind(more).is_err());
+  assert!(r.iter().copied().eq(0..room));
+}
+
 /// As aligned as a stored type may be, on every target: more than a `u64` on `i686`.
 #[flat]
 #[repr(C, align(8))]

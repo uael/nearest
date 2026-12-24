@@ -408,8 +408,9 @@ fn the_size_limit_panics_and_leaves_a_valid_region() {
       r.edit().push(i);
     }
   }));
+  // The list is at the end, where it grows until nothing is left.
   assert!(full.is_err());
-  assert!(r.byte_len() > LIMIT / 2 && r.byte_len() <= LIMIT);
+  assert_eq!(r.byte_len(), LIMIT);
   assert_eq!(r[..10], (0..10).collect::<Vec<_>>());
   let before = r.to_vec();
   assert!(r[10..].iter().copied().eq(0..before.len() as u32 - 10));
@@ -543,8 +544,13 @@ fn integers_wider_than_isize_are_invalid() {
   assert!(matches!(Region::<Near<[u8], i64>>::from_bytes(&bad), Err(Error::Invalid(_))));
   let room = with_i64(bytes, len - 8, HIGH + 2);
   let mut loaded = Region::<Near<[u8], i64>>::from_bytes(&room).unwrap();
-  loaded.edit().push(3); // moves the list: its capacity is not trusted
+  loaded.edit().push(3); // where the list is, whose capacity is written again
   assert_eq!(loaded[..], [1, 2, 3]);
+  let two = Region::new(Big::new([1u8, 2], "end"));
+  let room = with_i64(two.as_bytes().unwrap(), 2 * 8, HIGH + 2);
+  let mut loaded = Region::<Big>::from_bytes(&room).unwrap();
+  loaded.edit().data().push(3); // moves the list: its capacity is not trusted
+  assert_eq!((&loaded.data[..], &*loaded.tail), (&[1, 2, 3][..], "end"));
   let both = with_i64(&with_i64(bytes, len, HIGH + 2), len - 8, HIGH + 2);
   assert!(matches!(Region::<Near<[u8], i64>>::from_bytes(&both), Err(Error::Invalid(_))));
   let text = Region::<Near<str, i64>>::new("hi");

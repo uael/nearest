@@ -42,20 +42,28 @@ use crate::{
 /// | `Near<[T], O>` | two `O`, which are its capacity and its length, then its elements | the elements to the alignment of `T` or the size of an `O`, the larger one, and the two `O` right before them |
 /// | `Near<str, O>` | an `O`, which is its length, then its text | the size of an `O` |
 ///
-/// A list has room for the elements that it is built from, or for as many as the iterator promised
-/// (see [`from_iter`](Near::from_iter)). A `push` to a full list moves it to new bytes, with room
-/// for twice as many elements and at least 4. A loaded list is full. What moves or is replaced
-/// leaves its bytes behind, so a region in an array, which does not grow, needs room for them too.
+/// A list has room for the elements that it is built from, or for as many as the `size_hint` of its
+/// iterator promises at least, if those are more. A loaded list is full. A `push` to a full list
+/// takes room for one more element if nothing stands after the list. Otherwise, it moves the list to
+/// new bytes, with room for twice as many elements and at least 4. What moves or is replaced leaves
+/// its bytes behind, so a region in an array, which does not grow, needs room for them too.
 /// [`Region::byte_len`](crate::Region::byte_len) counts all of them.
 ///
 /// ```
-/// use nearest::{Near, Region};
+/// use nearest::{Near, Region, flat};
 ///
-/// let mut r = Region::<Near<[u8], i16>>::new([1, 2, 3]);
-/// assert_eq!(r.byte_len(), 2 + 2 * 2 + 3);
-/// // The list moves to the next multiple of 2, with room for 6.
-/// r.edit().push(4);
-/// assert_eq!(r.byte_len(), 10 + 2 * 2 + 6);
+/// #[flat]
+/// struct Pair { a: Near<[u8], i16>, b: Near<[u8], i16> }
+///
+/// let mut r = Region::new(Pair::new([1, 2], [3, 4]));
+/// let built = 2 * 2 + (2 * 2 + 2) + (2 * 2 + 2);
+/// assert_eq!(r.byte_len(), built);
+/// // The last list takes one more byte.
+/// r.edit().b().push(5);
+/// assert_eq!(r.byte_len(), built + 1);
+/// // The other one moves to the next multiple of 2, with room for 4.
+/// r.edit().a().push(5);
+/// assert_eq!(r.byte_len(), (built + 2) + 2 * 2 + 4);
 /// ```
 ///
 /// # Examples
@@ -405,8 +413,10 @@ impl<T: Flat, O: Offset> Near<T, O> {
 impl<T: Flat, O: Offset> Near<[T], O> {
   /// Returns the builder of a list of the items of an iterator.
   ///
-  /// The list has room for as many items as the lower bound of the iterator's `size_hint` says, and
-  /// grows if there are more.
+  /// The iterator can be one that does not know how many items it has, such as a parser: a list of
+  /// items without pointers then grows where it is, and takes the bytes of its items alone. One of
+  /// items with pointers, whose pointees stand after the list, moves as it grows, unless the lower
+  /// bound of the iterator's `size_hint` is their number.
   ///
   /// # Examples
   ///
@@ -414,10 +424,13 @@ impl<T: Flat, O: Offset> Near<[T], O> {
   /// use nearest::{Near, Region, flat};
   ///
   /// #[flat]
-  /// struct Squares { values: Near<[u32]> }
+  /// struct Row { cells: Near<[u32]> }
   ///
-  /// let r = Region::new(Squares::new(Near::from_iter((1..4).map(|i| i * i))));
-  /// assert_eq!(r.values[..], [1, 4, 9]);
+  /// let cells = "1 22 333".split(' ').map(|cell| cell.parse::<u32>().unwrap());
+  /// let r = Region::new(Row::new(Near::from_iter(cells)));
+  /// assert_eq!(r.cells[..], [1, 22, 333]);
+  /// // A copy without what the list left behind is no smaller.
+  /// assert_eq!(r.byte_len(), Region::new(&*r).byte_len());
   /// ```
   pub const fn from_iter<I: IntoIterator<Item: Emit<T>>>(items: I) -> impl Emit<Self> {
     Seq(items)
