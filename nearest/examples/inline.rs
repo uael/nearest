@@ -120,7 +120,7 @@ fn renumber(block: &mut Edit<Block>, values: u32, blocks: u32, after: u32) {
       }
       InstPin::Call { mut dst, args, .. } => {
         *dst += values;
-        args.iter_pin_mut().for_each(|mut v| *v += values);
+        shift(&mut args.as_pin_mut());
       }
     }
   }

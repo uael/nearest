@@ -72,9 +72,9 @@ impl<O: Offset> Pointee<O> for str {
 ///
 /// A list in a region may have spare room after its length, so an image that a region saved may
 /// have it too: the capacity is at least the length, and within `LIMIT` of 0, so not negative
-/// (`assert`, `valid`). A region does not trust the capacity of a list of a loaded image (`List::read`), since the
-/// check claims only the elements in use. No value of it is made: it is the type of what `puns`
-/// checks before the elements.
+/// (`assert`, `valid`). A region does not trust the capacity of a list in a loaded image
+/// (`List::read`), since the check claims only the elements in use. No value of it is made: it is
+/// the type of what `puns` checks before the elements.
 #[derive(Pun)]
 #[pun(bound(O: Pun))]
 #[pun(assert(len as u128 <= cap as u128))]

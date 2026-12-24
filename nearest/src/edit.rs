@@ -24,7 +24,7 @@ use crate::{
 ///
 /// | It holds | It reads as | Its other methods |
 /// |---|---|---|
-/// | plain data: a number, a `bool`, a `char`, a `NonZero`, an array of them | the value, which it also writes | |
+/// | plain data, as [`Flat`](crate::Flat) lists it: a number, a `bool`, a `char`, a `NonZero`, an array of them | the value, which it also writes | |
 /// | `Near<[T], O>` | `[T]`, which it also writes if `T` is plain data | `push`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at` |
 /// | `Near<str, O>` | `str` | |
 /// | `Option<Near<T, O>>` | the `Option` | `as_mut`, `insert`, `take` |

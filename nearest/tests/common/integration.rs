@@ -2320,6 +2320,13 @@ mod pinned {
       *arg += total;
     }
     assert_eq!(b.insts[0].args[..], [7, 8]);
+    // Two lists of plain data at once, each as its slice.
+    let args = b.insts().pin().iter_pin_mut().map(|inst| inst.project().args.as_pin_mut());
+    let mut args: Vec<Pin<&mut [u32]>> = args.collect();
+    args[0].reverse();
+    let [one, two] = &mut args[..] else { unreachable!() };
+    std::mem::swap(&mut one[0], &mut two[0]);
+    assert_eq!((&b.insts[0].args[..], &b.insts[1].args[..]), (&[3, 7][..], &[8][..]));
     b.insts().push(Inst::new(3, ()));
     assert_eq!(r.insts.len(), 3);
 

@@ -398,41 +398,6 @@ impl<T: Flat, O: Offset> Near<T, O> {
   pub const fn new(value: impl Emit<T>) -> impl Emit<Self> + Emit<Option<Self>> {
     New(value)
   }
-
-  /// Returns the pointee of a pinned pointer, pinned.
-  ///
-  /// [`Place::pin`](crate::Place::pin) pins the value of a place, and says what a pinned value
-  /// allows.
-  ///
-  /// # Examples
-  ///
-  /// ```
-  /// use core::pin::Pin;
-  ///
-  /// use nearest::{Near, Region, flat};
-  ///
-  /// #[flat]
-  /// struct Pair { left: Near<u32>, right: Near<u32> }
-  ///
-  /// let mut r = Region::new(Pair::new(1, 2));
-  /// // Both fields at once.
-  /// let PairPin { left, right } = r.edit().pin().project();
-  /// let mut left: Pin<&mut u32> = left.as_pin_mut();
-  /// let right: Pin<&mut u32> = right.as_pin_mut();
-  /// *left += *right;
-  /// assert_eq!(*r.left, 3);
-  /// ```
-  #[must_use]
-  pub const fn as_pin_mut(self: Pin<&mut Self>) -> Pin<&mut T> {
-    offset::<O>();
-    // SAFETY: A `Near` is in a region, which holds its pointee at its offset, in the buffer that
-    // the `&mut` comes from, so it has its provenance under tree borrows, as `pointee_mut`
-    // requires ("Reading a pointee" in `aim`). A `Near` owns its pointee alone, and a pinned view
-    // borrows the handle that it comes from, so the pointee is reached only through the result,
-    // and nothing grows the buffer, which would move it, while the pin lives. The pointer is not
-    // moved out of the pin.
-    unsafe { Pin::new_unchecked(Self::pointee_mut(Pin::get_unchecked_mut(self))) }
-  }
 }
 
 impl<T: Flat, O: Offset> Near<[T], O> {
@@ -489,6 +454,43 @@ impl<T: Flat, O: Offset> Near<[T], O> {
 }
 
 impl<T: ?Sized + Pointee<O> + Pun, O: Offset> Near<T, O> {
+  /// Returns the pointee of a pinned pointer, pinned.
+  ///
+  /// [`Place::pin`](crate::Place::pin) pins the value of a place, and says what a pinned value
+  /// allows. The pointee of a list is its slice, which derefs to a `&mut [T]` of plain data. For
+  /// other elements, use [`iter_pin_mut`](Near::iter_pin_mut).
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use core::pin::Pin;
+  ///
+  /// use nearest::{Near, Region, flat};
+  ///
+  /// #[flat]
+  /// struct Scores { best: Near<u32>, all: Near<[u32]> }
+  ///
+  /// let mut r = Region::new(Scores::new(0, [2, 9, 4]));
+  /// // Both fields at once.
+  /// let ScoresPin { best, all } = r.edit().pin().project();
+  /// let mut best: Pin<&mut u32> = best.as_pin_mut();
+  /// let mut all: Pin<&mut [u32]> = all.as_pin_mut();
+  /// all.sort_unstable();
+  /// *best = all[2];
+  /// assert_eq!((*r.best, &r.all[..]), (9, &[2, 4, 9][..]));
+  /// ```
+  #[must_use]
+  pub const fn as_pin_mut(self: Pin<&mut Self>) -> Pin<&mut T> {
+    offset::<O>();
+    // SAFETY: A `Near` is in a region, which holds its pointee at its offset, in the buffer that
+    // the `&mut` comes from, so it has its provenance under tree borrows, as `pointee_mut`
+    // requires ("Reading a pointee" in `aim`). A `Near` owns its pointee alone, and a pinned view
+    // borrows the handle that it comes from, so the pointee is reached only through the result,
+    // and nothing grows the buffer, which would move it, while the pin lives. The pointer is not
+    // moved out of the pin.
+    unsafe { Pin::new_unchecked(Self::pointee_mut(Pin::get_unchecked_mut(self))) }
+  }
+
   /// The pointee, to write: what `pointee` reads, from a pointer made from `self`
   /// (`puns::aim_mut`).
   ///
