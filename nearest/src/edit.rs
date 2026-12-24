@@ -29,6 +29,12 @@ use crate::{
 /// | `Near<str, O>` | `str` | |
 /// | `Option<Near<T, O>>` | the `Option` | `as_mut`, `insert`, `take` |
 ///
+/// # Panics
+///
+/// An edit that needs more bytes than the region can have panics, and leaves the value as it was:
+/// past what the pointers of the root reach, or past what a storage of a fixed size holds. A value
+/// that leaves its place needs bytes of its own, so `replace`, `update` and `remove` need more too.
+///
 /// ```
 /// use nearest::{Near, Region, flat};
 ///
@@ -624,7 +630,7 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
   /// Removes the element at `index` and returns it, moving the later elements down.
   ///
   /// # Panics
-  /// If `index >= len`.
+  /// If `index >= len`, or if the region cannot grow by one element, which holds the one returned.
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
