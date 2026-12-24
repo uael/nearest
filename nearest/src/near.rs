@@ -333,7 +333,7 @@ impl<T: Flat, O: Offset> Near<T, O> {
   /// Builder of a pointer to a new `T` written from `value`; also accepted where an
   /// `Option<Near<T>>` is expected.
   ///
-  /// Constructor parameters for fields written `Near<X>` already take a builder of `X`; this
+  /// Constructor parameters for fields of type `Near<X>` already take a builder of `X`; this
   /// is for the other places: optional pointers, lists of pointers, and helper functions.
   ///
   /// ```

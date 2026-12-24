@@ -148,23 +148,24 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
   let (p_impl, p_ty, p_where) = pin_g.split_for_impl();
 
   // What the parameter of the field `f` takes, and how its value `p` is written: for a field
-  // written `Near<X>` (or `Near<X, O>`) a builder of `X`, whose pointee is allocated; for one
-  // marked `#[flat(into)]` anything that converts to the field; else a builder of the field.
+  // marked `#[flat(into)]` anything that converts to it, else what `Flat::Value` says, a builder
+  // of the field or, for a `Near<X>`, of the `X` that it allocates.
   let param = |f: &Field, into: bool, p: &Ident| {
     let ty = &f.ty;
+    let is_param =
+      |ty: &Type| matches!(ty, Type::Path(x) if type_params.iter().any(|t| x.path.is_ident(*t)));
     match near_pointee(ty) {
       _ if into => {
         (quote!(::core::convert::Into<#ty>), quote!(::core::convert::Into::<#ty>::into(#p)))
       }
-      // A type parameter is a sized pointee; naming it lets the argument infer it.
-      Some(Type::Path(x)) if type_params.iter().any(|t| x.path.is_ident(*t)) => {
-        (quote!(::nearest::Emit<#x>), quote!(<#ty>::new(#p)))
-      }
-      Some(_) => (
-        quote!(::nearest::Emit<<#ty as #np::Pointer>::Arg>),
-        quote!(<#ty as #np::Pointer>::wrap(#p)),
+      // The argument infers a type parameter only where it is named, and not through `Value`: the
+      // compiler cannot tell of which type it is the `Value`.
+      _ if is_param(ty) => (quote!(::nearest::Emit<#ty>), p.to_token_stream()),
+      Some(x) if is_param(x) => (quote!(::nearest::Emit<#x>), quote!(<#ty>::new(#p))),
+      _ => (
+        quote!(::nearest::Emit<<#ty as ::nearest::Flat>::Value>),
+        quote!(<#ty as ::nearest::Flat>::wrap(#p)),
       ),
-      None => (quote!(::nearest::Emit<#ty>), p.to_token_stream()),
     }
   };
   // A builder: a struct of the fields as builders, its type parameters `gs`, and its `Emit<X>`,
@@ -210,9 +211,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
     }
   };
   // A constructor: the builder `bname` of its parameters, named after its fields if `named`, or
-  // in order. A field written `Near<..>` takes what `Pointer` says: for `Near<X>` (or
-  // `Near<X, O>`) a builder of `X`, whose pointee is allocated. A field marked `#[flat(into)]`
-  // takes `impl Into<FieldType>`.
+  // in order. Each is what `param` says.
   let ctor =
     |fname: Ident, doc: String, fields: &Fields, into: &[bool], (bname, named): (&Ident, bool)| {
       let params: Vec<_> = (fields.iter().enumerate())
@@ -625,6 +624,9 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
       unsafe impl #impl_g ::nearest::Flat for #self_ty #where_c {
         type Edit<#e, #st: ::nearest::Storage + #e> = #handle #h_ty;
         type Value = Self;
+        fn wrap(value: impl ::nearest::Emit<Self>) -> impl ::nearest::Emit<Self> {
+          value
+        }
         type Ref<#lt, #e: #lt, #st: ::nearest::Storage + #e> = &#lt mut #handle #h_ty;
         fn reference<#lt, #e: #lt, #st: ::nearest::Storage + #e>(
           edit: &#lt mut #handle #h_ty,

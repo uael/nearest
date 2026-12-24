@@ -460,9 +460,13 @@ pub unsafe trait Flat: Pun + Sized + 'static {
   /// [`Edit`](crate::Edit).
   type Edit<'e, S: Storage + 'e>: ?Sized + Handle<'e, Self::Value, S> + 'e;
 
-  /// What a handle of a place of `Self` writes: `Self`, but what the pointee writes for
-  /// `Near<T, O>`, whose handle is the pointee's.
+  /// What a handle of a place of `Self` writes, and what a constructor takes for a field: `Self`,
+  /// but the `Value` of the pointee for `Near<T, O>`, whose handle is the pointee's.
   type Value: Flat;
+
+  /// The builder of a `Self` out of one of its `Value`, whose pointee a `Near<T, O>` allocates.
+  #[doc(hidden)]
+  fn wrap(value: impl Emit<Self::Value>) -> impl Emit<Self>;
 
   /// What the getters of handles (field methods, `at`, `push`, `as_mut`, `Region::edit`, ..) give
   /// for a place of `Self`: `&'a mut Edit<'e, Self>`, but for plain data a [`Plain`], whose `*`
@@ -647,6 +651,9 @@ macro_rules! place {
   (@ $check:expr) => {
     type Edit<'e, S: Storage + 'e> = Place<'e, Self, S>;
     type Value = Self;
+    fn wrap(value: impl Emit<Self>) -> impl Emit<Self> {
+      value
+    }
     unsafe fn edit<'a, 'e: 'a, S: Storage + 'e>(
       buf: *mut Bump<S>,
       at: usize,
@@ -727,6 +734,9 @@ impl<T: Flat + Copy, const N: usize> AsSelf for [T; N] {}
 unsafe impl<T: Flat, O: Offset> Flat for Near<T, O> {
   type Edit<'e, S: Storage + 'e> = T::Edit<'e, S>;
   type Value = T::Value;
+  fn wrap(value: impl Emit<T::Value>) -> impl Emit<Self> {
+    Self::new(T::wrap(value))
+  }
   type Ref<'a, 'e: 'a, S: Storage + 'e> = T::Ref<'a, 'e, S>;
   fn reference<'a, 'e: 'a, S: Storage + 'e>(edit: &'a mut T::Edit<'e, S>) -> T::Ref<'a, 'e, S> {
     T::reference(edit)
@@ -851,7 +861,7 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 /// | `Near<str, O>` | `&str` |
 /// | `#[flat]` types | the generated constructors |
 ///
-/// Constructor parameters for fields written `Near<X>` take a builder of `X` and allocate the
+/// Constructor parameters for fields of type `Near<X>` take a builder of `X` and allocate the
 /// pointee themselves.
 ///
 /// ```

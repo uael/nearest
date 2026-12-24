@@ -10,18 +10,16 @@ help: the trait `Flat` is implemented for `[T; N]`
   | unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: required for `Option<Near<[u32]>>` to implement `Flat`
-note: required by a bound in `Emit`
- --> src/flat.rs
-  |
-  | pub unsafe trait Emit<T: Flat> {
-  |                          ^^^^ required by this bound in `Emit`
   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `[u32]: Flat` is not satisfied
  --> tests/compile-fail/flat_option_list.rs:4:1
   |
 4 | #[flat]
-  | ^^^^^^^ the trait `Flat` is not implemented for `[u32]`
+  | ^^^^^^^
+  | |
+  | the trait `Flat` is not implemented for `[u32]`
+  | return type was inferred to be `SInit<impl ::nearest::Emit<<Option<Near<[u32]>> as ::nearest::Flat>::Value>>` here
   |
 help: the trait `Flat` is implemented for `[T; N]`
  --> src/flat.rs
@@ -29,6 +27,11 @@ help: the trait `Flat` is implemented for `[T; N]`
   | unsafe impl<T: Flat + Copy, const N: usize> Flat for [T; N] {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: required for `Option<Near<[u32]>>` to implement `Flat`
+note: required for `SInit<impl ::nearest::Emit<<Option<Near<[u32]>> as ::nearest::Flat>::Value>>` to implement `Emit<S>`
+ --> tests/compile-fail/flat_option_list.rs:4:1
+  |
+4 | #[flat]
+  | ^^^^^^^
   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `[u32]: Flat` is not satisfied

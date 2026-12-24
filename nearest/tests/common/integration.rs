@@ -190,13 +190,19 @@ struct Names {
   r#as_mut: u8,
 }
 
-/// An alias of a pointer is not boxed by constructors.
+/// An alias of a pointer is a pointer: constructors take a builder of its pointee.
 type Ptr<T> = Near<T>;
 
 #[flat]
 #[derive(Debug, PartialEq)]
 struct Aliased {
   p: Ptr<u64>,
+}
+
+#[flat]
+#[derive(Debug, PartialEq)]
+struct AliasedIn<T> {
+  p: Ptr<T>,
 }
 
 mod private {
@@ -469,9 +475,9 @@ fn constructors_box_pointer_fields() {
   );
   let p = region(Pair::new(Color::Red, Tree::node(Tree::Leaf(1u8), Tree::leaf(2))));
   assert!(matches!(&*p.second, Tree::Node(a, _) if **a == Tree::Leaf(1)));
-  // An alias of `Near<X>` takes a builder of the pointer.
-  let a = region(Aliased::new(Near::new(5)));
-  assert_eq!(*a.p, 5);
+  // So does an alias of `Near<X>`, where a call names what a type parameter is.
+  let (a, b) = (region(Aliased::new(5)), region(AliasedIn::<u64>::new(6)));
+  assert_eq!((*a.p, *b.p), (5, 6));
   // `Pair<_, Near<str>>`: `second` is a pointer to a pointer.
   let s = region(Pair::<u8, Near<str>>::new(1, "text"));
   assert_eq!(&**s.second, "text");
