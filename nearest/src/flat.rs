@@ -904,7 +904,7 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 ///
 /// | It writes | It is |
 /// |---|---|
-/// | any `T` | a `T`, a `&T` of any region, which is copied with what it points to, or an [`Old<'_, T>`](crate::Old), which moves |
+/// | any `T` | a `T`, a `&T`, which is copied with what it points to, or an [`Old<'_, T>`](crate::Old), which moves |
 /// | `Near<T, O>` | [`Near::new(e)`](Near::new) |
 /// | `Option<Near<T, O>>` | `None`, or [`option(o)`](option) of an `Option` of a builder |
 /// | `Near<[T], O>` | an array, a tuple of up to 16 elements, `()`, a `&[T]`, or [`Near::from_iter(iter)`](Near::from_iter) |
@@ -933,6 +933,21 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 /// let b = Region::new(Doc::new("b", &a.tags[..], option(Some(&*a))));
 /// assert_eq!(b.parent.as_ref().map(|p| &*p.title), Some("a"));
 /// assert_eq!(b.tags[..], [1, 2]);
+/// ```
+///
+/// A `&T` of the region that you edit does not compile, since the edit can move its bytes. Copy the
+/// value into a region of its own first:
+///
+/// ```
+/// use nearest::{Near, Region, flat};
+///
+/// #[flat]
+/// struct Block { insts: Near<[u32]> }
+///
+/// let mut blocks = Region::<Near<[Block]>>::new([Block::new([1, 2])]);
+/// let copy = Region::new(&blocks[0]);
+/// blocks.edit().push(&*copy).insts().push(3);
+/// assert_eq!((&blocks[0].insts[..], &blocks[1].insts[..]), (&[1, 2][..], &[1, 2, 3][..]));
 /// ```
 ///
 /// Each builder has a type of its own, so the arms of a `match` cannot return different ones. Write
@@ -1116,9 +1131,11 @@ unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> f
 }
 
 /// Implements `Emit` for tuples of every length from the given one down to `()`: as a list, and as
-/// an array of that length.
+/// an array of that length. The page of `Emit` names them in its table and lists none of them: 32
+/// impls of up to 17 parameters would hide the others.
 macro_rules! tuples {
   ($($e:ident $x:ident)*) => {
+    #[doc(hidden)]
     #[diagnostic::do_not_recommend]
     // SAFETY: as for `Seq`.
     unsafe impl<T: Flat, O: Offset, $($e: Emit<T>),*> Emit<Near<[T], O>> for ($($e,)*) {
@@ -1139,6 +1156,7 @@ macro_rules! tuples {
   };
   (@) => {};
   (@ $e:ident $x:ident $($f:ident $y:ident)*) => {
+    #[doc(hidden)]
     #[diagnostic::do_not_recommend]
     // SAFETY: writes each element of the array, which follow one another.
     unsafe impl<T: Flat, $e: Emit<T>, $($f: Emit<T>),*>
@@ -1222,6 +1240,7 @@ impl<O: Offset> List<O> {
   ///
   /// # Safety
   /// `self` is a block of `T`s in the sink's buffer whose first `len` elements are valid.
+  #[inline]
   pub unsafe fn reserve<T: Flat, S: Storage>(
     &mut self,
     sink: &mut Sink<S>,
@@ -1246,6 +1265,17 @@ impl<O: Offset> List<O> {
       }
       return false;
     }
+    // SAFETY: per the caller.
+    unsafe { self.move_block::<T, S>(sink, more) };
+    true
+  }
+
+  /// Moves the list to a new block, with room for `more` elements.
+  ///
+  /// # Safety
+  /// As for [`reserve`](Self::reserve).
+  #[cold]
+  unsafe fn move_block<T: Flat, S: Storage>(&mut self, sink: &mut Sink<S>, more: usize) {
     let cap = (self.cap * 2).max(self.len.saturating_add(more)).max(4);
     let new = Self::new::<T, _>(sink, cap);
     // SAFETY: per the caller, and the new block has room for the elements.
@@ -1254,7 +1284,6 @@ impl<O: Offset> List<O> {
       sink.write_len::<O>(new.head, self.len);
     }
     (self.head, self.cap) = (new.head, cap);
-    true
   }
 
   /// Appends the items. A list that grows where it is takes room ahead, and gives back what it did
