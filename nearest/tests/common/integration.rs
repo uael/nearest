@@ -1819,16 +1819,13 @@ fn a_list_that_grows_keeps_its_pointees_aligned() {
     let wide = i.is_multiple_of(2).then(|| u64::from(i) << 40);
     Mixed::new(["xy", "z"][i as usize % 2], option(wide), list(known, (0..i % 6).map(leaf)), 9)
   }
+  type Root<O> = Near<[Mixed<O>], O>;
   fn check<O: Offset>() {
     for n in lengths().filter(|n| *n < 1000) {
-      let [r, known] = [false, true].map(|known| {
-        region(Lst::<Mixed<O>>::new(Near::from_iter(Liar {
-          items: (0..n).map(move |i| mixed(known, i)),
-          hint: if known { n as usize } else { 0 },
-        })))
-      });
+      let [r, known]: [Region<Root<O>>; 2] =
+        [false, true].map(|known| region(list(known, (0..n).map(move |i| mixed(known, i)))));
       assert_eq!(*r, *known);
-      assert_eq!(*Region::<Lst<Mixed<O>>>::load(r.as_bytes().unwrap()).unwrap(), *known);
+      assert_eq!(*Region::<Root<O>>::load(r.as_bytes().unwrap()).unwrap(), *known);
       assert!(r.byte_len() <= known.byte_len() + 7 * (n as usize + 1));
     }
   }
