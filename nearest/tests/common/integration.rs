@@ -6,7 +6,7 @@ use std::{
   panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use nearest::{Edit, Emit, Flat, Near, flat, option};
+use nearest::{Edit, Emit, Flat, Near, Offset, flat, option};
 
 /// A region in the storage under test, `Store`: a block of the global allocator
 /// (`integration.rs`), or of an allocator written in the test (`user_alloc.rs`).
@@ -1734,17 +1734,16 @@ fn compaction() {
   assert_eq!(c.as_bytes().map(<[u8]>::len), Some(c.byte_len()));
 }
 
-/// Yields `n` items while claiming `hint` as its lower bound.
-struct Liar {
-  n: u32,
+/// Yields `items` while claiming `hint` as their number.
+struct Liar<I> {
+  items: I,
   hint: usize,
 }
 
-impl Iterator for Liar {
-  type Item = u32;
-  fn next(&mut self) -> Option<u32> {
-    self.n = self.n.checked_sub(1)?;
-    Some(self.n)
+impl<I: Iterator> Iterator for Liar<I> {
+  type Item = I::Item;
+  fn next(&mut self) -> Option<I::Item> {
+    self.items.next()
   }
   fn size_hint(&self) -> (usize, Option<usize>) {
     (self.hint, Some(self.hint))
@@ -1756,25 +1755,115 @@ fn size_hint_may_lie() {
   // The long list is a tenth of its length under Miri: it grows as many times but four.
   let long = if cfg!(miri) { 100 } else { 1000 };
   for (n, hint) in [(3, 1000), (long, 0), (50, 3), (0, 10)] {
-    let r = region(Inst::new(0, Near::from_iter(Liar { n, hint })));
+    let liar = || Liar { items: (0..n).rev(), hint };
+    let r = region(Inst::new(0, Near::from_iter(liar())));
     assert_eq!(r.args.to_vec(), (0..n).rev().collect::<Vec<_>>());
     // Elements that allocate while the list grows.
     let b = region(Block::new(
       0,
-      Near::from_iter(
-        Liar { n, hint }.map(|i| Inst::new((i % 5) as u8, Near::from_iter(0..i % 5))),
-      ),
+      Near::from_iter(liar().map(|i| Inst::new((i % 5) as u8, Near::from_iter(0..i % 5)))),
       None,
     ));
     assert_eq!(b.insts.len(), n as usize);
     assert!(b.insts.iter().all(|i| i.args.len() == usize::from(i.op) % 5));
-    // A list that grows moves after the pointees of its first elements, out of the order of a
-    // copy: its bytes do not load, and those of a copy do.
-    assert_eq!(nearest::view::<Block>(b.as_bytes().unwrap()).is_ok(), n as usize <= hint);
-    assert!(nearest::view::<Block>(region(&*b).as_bytes().unwrap()).is_ok());
     let mut b = b;
     b.edit().insts().push(Inst::new(0, ()));
     assert_eq!(b.insts.len(), n as usize + 1);
+  }
+}
+
+/// The builder of a list of `items`, which gives their number if `known`.
+fn list<T: Flat, O: Offset, E: Emit<T>>(
+  known: bool,
+  items: impl Iterator<Item = E>,
+) -> impl Emit<Near<[T], O>> {
+  let hint = if known { items.size_hint().0 } else { 0 };
+  Near::from_iter(Liar { items, hint })
+}
+
+/// The lengths of a list that grows: around each growth, and long ones, which Miri leaves out.
+fn lengths() -> impl Iterator<Item = u32> {
+  [0, 1, 3, 4, 5, 8, 9, 13, 17, 100, 1000].into_iter().filter(|n| !cfg!(miri) || *n < 20)
+}
+
+/// A region that is built in one pass, as by a parser, whose iterators do not know how many items
+/// they have, has the bytes of one whose iterators know it: those of a copy.
+#[test]
+fn a_region_built_in_one_pass_is_as_its_copy() {
+  let block = |known, i: u32| {
+    let inst = move |i: u32| Inst::new((i % 7) as u8, list(known, (0..i % 5).map(move |a| a * i)));
+    let next = i.is_multiple_of(3).then(|| Block::new(i, (), None));
+    Block::new(i, list(known, (0..i % 11).map(inst)), option(next))
+  };
+  for n in lengths() {
+    let [r, known] = [false, true]
+      .map(|known| region(Lst::<Block>::new(list(known, (0..n).map(|i| block(known, i))))));
+    assert_eq!(r.as_bytes(), known.as_bytes(), "{n} blocks");
+    assert_eq!(*Region::<Lst<Block>>::load(r.as_bytes().unwrap()).unwrap(), *known);
+  }
+}
+
+/// What the elements point to stays aligned when their list grows, for each width of a pointer. A
+/// list then takes at most 7 bytes more than its copy.
+#[test]
+fn a_list_that_grows_keeps_its_pointees_aligned() {
+  #[flat]
+  #[derive(Debug, PartialEq)]
+  struct Mixed<O: Offset> {
+    text: Near<str, O>,
+    wide: Option<Near<u64, O>>,
+    kids: Near<[Mixed<O>], O>,
+    tag: u16,
+  }
+  fn mixed<O: Offset>(known: bool, i: u32) -> impl Emit<Mixed<O>> {
+    let leaf = |i: u32| Mixed::new(["", "a", "bcd"][i as usize % 3], None, (), 7);
+    let wide = i.is_multiple_of(2).then(|| u64::from(i) << 40);
+    Mixed::new(["xy", "z"][i as usize % 2], option(wide), list(known, (0..i % 6).map(leaf)), 9)
+  }
+  fn check<O: Offset>() {
+    for n in lengths().filter(|n| *n < 1000) {
+      let [r, known] = [false, true].map(|known| {
+        region(Lst::<Mixed<O>>::new(Near::from_iter(Liar {
+          items: (0..n).map(move |i| mixed(known, i)),
+          hint: if known { n as usize } else { 0 },
+        })))
+      });
+      assert_eq!(*r, *known);
+      assert_eq!(*Region::<Lst<Mixed<O>>>::load(r.as_bytes().unwrap()).unwrap(), *known);
+      assert!(r.byte_len() <= known.byte_len() + 7 * (n as usize + 1));
+    }
+  }
+  check::<i16>();
+  check::<i32>();
+  check::<i64>();
+}
+
+/// A list takes values that move in the region, which keep what they point to where it is, beside
+/// new ones, however often it grows.
+#[test]
+fn a_list_that_grows_takes_values_that_move() {
+  #[flat]
+  struct Unit {
+    spare: Near<[Inst]>,
+    blocks: Near<[Block]>,
+  }
+  for n in lengths().filter(|n| *n < 1000) {
+    let inst = |i: u32| Inst::new(i as u8, [i, i + 1]);
+    let mut r = region(Unit::new(Near::from_iter((0..n).map(inst)), [Block::new(0, (), None)]));
+    let unit = r.edit();
+    let mut old: Vec<_> = (0..n).map(|_| unit.spare().remove(0)).collect();
+    // A third of the blocks take one.
+    let blocks = (0..n).map(|i| {
+      let moved = i.is_multiple_of(3).then(|| old.remove(0));
+      Block::new(i, list(false, moved.into_iter()), option(Some(Block::new(i, [inst(i)], None))))
+    });
+    unit.blocks().extend(Liar { items: blocks, hint: 0 });
+    let moved = |i: u32| if i.is_multiple_of(3) { vec![vec![i / 3, i / 3 + 1]] } else { vec![] };
+    assert_eq!(r.blocks.len(), n as usize + 1);
+    for (i, block) in (0..n).zip(&r.blocks[1..]) {
+      let next = block.next.as_ref().unwrap();
+      assert_eq!((block.id, args(block), args(next)), (i, moved(i), vec![vec![i, i + 1]]));
+    }
   }
 }
 

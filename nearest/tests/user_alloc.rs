@@ -127,6 +127,20 @@ fn a_storage_shorter_than_a_growth() {
   assert_eq!(r.items[..], [1, 2]);
 }
 
+/// A list that grows takes room for its next elements, but leaves some of a storage that does not
+/// grow to what they point to.
+#[test]
+fn a_list_that_grows_in_a_slice() {
+  let mut words = vec![MaybeUninit::<nearest::Word>::uninit(); 1 << 10];
+  for n in lengths().filter(|n| *n < 1000) {
+    let build = |known| Lst::<Inst>::new(list(known, (0..n).map(|i| Inst::new(1, [i, i, i]))));
+    let known = region(build(true));
+    let room = known.byte_len() / 8 + 4 * size_of::<Inst>() + 8;
+    let words = &mut words[..(known.byte_len() + room) / size_of::<nearest::Word>()];
+    assert_eq!(nearest::Region::new_in(build(false), words).as_bytes(), known.as_bytes(), "{n}");
+  }
+}
+
 /// A storage too small for a value panics, and for an image is `Error::Alloc`.
 #[test]
 fn a_storage_too_small() {

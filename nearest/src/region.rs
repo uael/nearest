@@ -170,7 +170,7 @@ impl<T: Flat, S: Storage> Region<T, S> {
     let mut r = Self { bump: Bump::new(storage, limit::<T>()), _t: PhantomData };
     // SAFETY: the region is live during the call, and only reached through the sink.
     let mut sink = unsafe { Sink::new(r.bump.bind()) };
-    let at = sink.alloc(size_of::<T>(), align_of::<T>());
+    let at = sink.alloc(size_of::<T>(), align_of::<T>(), 0);
     // SAFETY: `at` was just allocated for a `T`.
     unsafe { value.emit(&mut sink, at) };
     r
