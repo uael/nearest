@@ -3,7 +3,7 @@
 
 use std::mem;
 
-use proc_macro2::{Group, Ident, Literal, Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, Ident, Literal, Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::{
   Attribute, Data, DeriveInput, Error, Fields, GenericArgument, GenericParam, LitStr, Member,
@@ -45,6 +45,8 @@ struct Variant {
   ctor: Option<Ident>,
   /// The statement that writes its tag at `at`: nothing for a struct.
   tag: TokenStream,
+  /// What its fields stand between, if it is written with braces or parentheses.
+  form: Option<Delimiter>,
 
   members: Vec<Member>,
   vis: Vec<Visibility>,
@@ -164,7 +166,7 @@ impl Flat {
   /// anonymous constant.
   fn expand(&self) -> TokenStream {
     let Self { item, this, variants } = self;
-    let [params, _, wheres] = self.generics(&quote!(), &quote!());
+    let (params, _, wheres) = self.item.generics.split_for_impl();
     let homes = variants.iter().map(|v| {
       let (i, ks, types) = (v.index, 0..v.types.len(), &v.types);
       quote!(#(
@@ -222,7 +224,7 @@ impl Flat {
   }
 
   fn has_fields(&self) -> bool {
-    self.variants.iter().any(|v| v.ctor.is_some())
+    self.variants.iter().any(|v| !v.members.is_empty())
   }
 
   /// What the compiler must say of the type before anything of it is written or edited.
@@ -243,8 +245,9 @@ impl Flat {
     let Variant { title, tag, members, homes, offsets, binds, args, params, takes, writes, .. } = v;
     let (ctor, check) = (v.ctor.as_ref()?, self.check());
     let name = v.name.as_ref();
+    // As arguments, from which `format_ident` takes the `r#`: it does not from `{ident}`.
     let name =
-      name.map_or_else(|| format_ident!("{ident}Init"), |v| format_ident!("__NearestBuild{v}"));
+      name.map_or_else(|| format_ident!("{}Init", ident), |v| format_ident!("__NearestBuild{}", v));
     let doc = format!(
       "The fields of {title}, as builders, by name and in any order: written as `{ident}::new` \
        writes them."
@@ -297,7 +300,7 @@ impl Flat {
       return None;
     }
     let Self { item: DeriveInput { vis, ident, .. }, variants, .. } = self;
-    let name = format_ident!("{ident}Pin");
+    let name = format_ident!("{}Pin", ident);
     let [params, args, wheres] = self.generics(&quote!('a), &quote!());
     let pins = |v: &Variant| -> Vec<_> {
       v.shown.iter().map(|ty| quote!(::core::pin::Pin<&'a mut #ty>)).collect()
@@ -354,7 +357,7 @@ impl Flat {
   /// `unsafe impl Flat`.
   fn flat_impl(&self) -> TokenStream {
     let (this, variants, check) = (&self.this, &self.variants, self.check());
-    let [params, _, wheres] = self.generics(&quote!(), &quote!());
+    let (params, _, wheres) = self.item.generics.split_for_impl();
     let handle = {
       let [_, args, _] = self.handle_generics(&quote!());
       quote!(__NearestEdit #args)
@@ -396,8 +399,11 @@ impl Flat {
           at: ::core::primitive::usize,
         ) -> &'a mut #handle {
           #check
-          let place = unsafe { ::nearest::Place::<'e, Self, __NearestStorage>::new(buf, at) };
-          unsafe { &mut *(::core::ptr::from_mut(place) as *mut #handle) }
+          unsafe {
+            &mut *(::core::ptr::from_mut(
+              ::nearest::Place::<'e, Self, __NearestStorage>::new(buf, at)
+            ) as *mut #handle)
+          }
         }
         unsafe fn store<__NearestStorage: ::nearest::Storage>(
           &self,
@@ -431,10 +437,11 @@ impl Flat {
       let methods = variants.iter().map(|v| v.getters(&v.vis)).collect();
       return [quote!(), methods, quote!()];
     }
-    let [params, _, wheres] = self.generics(&quote!(), &quote!());
+    let (params, _, wheres) = self.item.generics.split_for_impl();
     let [handle_params, handle_args, handle_wheres] = self.handle_generics(&quote!());
+    let view = format_ident!("{}Mut", ident);
     let mut handles = quote!();
-    let (views, arms): (Vec<_>, Vec<_>) = (variants.iter())
+    let (variants, arms): (Vec<_>, Vec<_>) = (variants.iter())
       .filter_map(|v| {
         let Variant { index, title, shown, refs, .. } = v;
         let name = v.name.as_ref()?;
@@ -447,7 +454,7 @@ impl Flat {
           // of a type that is not `Flat`, so even code that can reach its field gets no `set` or
           // `replace` that could change the variant under it. `Variant` names it for the user.
           _ => {
-            let handle = format_ident!("__NearestEdit{name}");
+            let handle = format_ident!("__NearestEdit{}", name);
             let (doc, getters) =
               (format!("The fields of {title}."), v.getters(&vec![vis; refs.len()]));
             handles.extend(quote! {
@@ -471,25 +478,26 @@ impl Flat {
           }
         };
         let doc = format!("{title}.");
-        Some((quote!(#[doc = #doc] #name #holds), quote!(#name #value)))
+        Some((
+          quote!(#[doc = #doc] #name #holds),
+          quote!(#ident::#name { .. } => #view::#name #value),
+        ))
       })
       .unzip();
-    let name = format_ident!("{ident}Mut");
-    let names = variants.iter().map(|v| &v.name);
     let of_view = quote!('a, 'e: 'a, __NearestStorage: ::nearest::Storage + 'e);
     let [params, args, wheres] = self.generics(&of_view, &quote!());
     let doc = format!(
       "The variant of a `{ident}` in a region, holding the handles of its fields. Returned by \
        `as_mut` on `Edit<'e, {ident}, S>`."
     );
-    let view = quote!(#[doc = #doc] #vis enum #name #params #wheres { #(#views),* });
+    let decl = quote!(#[doc = #doc] #vis enum #view #params #wheres { #(#variants),* });
     let as_mut = quote! {
       /// The variant, holding the handles of its fields.
-      #vis fn as_mut<'a>(&'a mut self) -> #name #args {
-        match &**self { #(#ident::#names { .. } => #name::#arms),* }
+      #vis fn as_mut<'a>(&'a mut self) -> #view #args {
+        match &**self { #(#arms),* }
       }
     };
-    [view, as_mut, handles]
+    [decl, as_mut, handles]
   }
 
   /// The handle of the type, with the methods `getters` of its fields.
@@ -504,7 +512,7 @@ impl Flat {
     // that a variant is built. It stands in a safe function: an attribute can also turn a struct
     // into a union, of which safe code writes one field and this macro reads another, and outside
     // `unsafe` no field of a union is borrowed.
-    let made = variants.iter().filter(|v| v.ctor.is_some()).map(|v| {
+    let made = variants.iter().filter(|v| !v.members.is_empty()).map(|v| {
       let (Variant { members, homes, binds, .. }, path) = (v, v.path(ident));
       let reads =
         v.name.is_none().then(|| quote!(let _ = |x: &#this| { #(let _ = &x.#members;)* };));
@@ -570,6 +578,11 @@ impl Variant {
     this: &TokenStream,
     type_params: &[Ident],
   ) -> syn::Result<Self> {
+    self.form = match fields {
+      Fields::Named(_) => Some(Delimiter::Brace),
+      Fields::Unnamed(_) => Some(Delimiter::Parenthesis),
+      Fields::Unit => None,
+    };
     self.members = fields.members().collect();
     for (k, f) in fields.iter_mut().enumerate() {
       let into = take_args(&mut f.attrs, Place::Field)?.into;
@@ -631,11 +644,11 @@ impl Variant {
   ) -> TokenStream {
     let members = &self.members;
     let docs = members.iter().map(|m| format!("`{}`{note}.", m.to_token_stream()));
-    match members.first() {
-      Some(Member::Named(_)) => {
+    match self.form {
+      Some(Delimiter::Brace) => {
         quote!(#head #wheres { #(#[doc = #docs] #vis #members: #types),* })
       }
-      Some(Member::Unnamed(_)) => {
+      Some(_) => {
         let end = wheres.map(|wheres| quote!(#wheres;));
         quote!(#head (#(#vis #types),*) #end)
       }
@@ -650,8 +663,10 @@ impl Variant {
     let docs = members.iter().map(|m| format!("The handle of `{}`.", m.to_token_stream()));
     let names = members.iter().map(|m| match m {
       // The handle's own methods keep their names.
-      Member::Named(id) if ["set", "replace", "pin", "update"].iter().any(|own| id == own) => {
-        format_ident!("{id}_")
+      Member::Named(id)
+        if ["set", "replace", "pin", "update"].iter().any(|own| id.unraw() == own) =>
+      {
+        format_ident!("{}_", id)
       }
       Member::Named(id) => id.clone(),
       Member::Unnamed(i) => format_ident!("_{}", i.index),
@@ -860,16 +875,18 @@ fn unself(tokens: TokenStream, self_ty: &TokenStream) -> TokenStream {
   tokens.into_iter().map(tree).collect()
 }
 
-/// `IntLit` -> `int_lit`; keywords become raw identifiers.
+/// The name of a variant as that of a function: `IntLit` gives `int_lit`, `HTTPServer` gives
+/// `http_server`, and a keyword a raw identifier.
 fn snake(variant: &Ident) -> Ident {
-  let cs: Vec<char> = variant.to_string().chars().collect();
-  let mut s = String::new();
-  for (i, &c) in cs.iter().enumerate() {
-    let next_lower = cs.get(i + 1).is_some_and(|n| n.is_lowercase());
-    if i > 0 && c.is_uppercase() && (!cs[i - 1].is_uppercase() && cs[i - 1] != '_' || next_lower) {
+  let name = variant.unraw().to_string();
+  let (mut s, mut last, mut rest) = (String::new(), '_', name.chars().peekable());
+  while let Some(c) = rest.next() {
+    let starts_word = !last.is_uppercase() || rest.peek().is_some_and(|c| c.is_lowercase());
+    if c.is_uppercase() && last != '_' && starts_word {
       s.push('_');
     }
     s.extend(c.to_lowercase());
+    last = c;
   }
   match &*s {
     // `project` is the generated method on pinned values.

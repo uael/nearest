@@ -524,19 +524,19 @@ exposes no more than `#[flat]` did: a loader already made any value whose fields
 bytes.
 
 For a type `X`, `#[flat]` emits, inside `const _: () = { .. }`, the `Flat` impl (`Edit<'e, S>`,
-`REACH` (the least of the fields', left at the default without fields), `edit`, calling `fits`, and
-`store` and `shift`: see [Mechanics](#internals)), the constructors, the handle `__NearestEdit<'e,
-.., S>`, for the storage `S` of the region (`set`, `replace`, `update`, `pin`, `Handle`, a method
-per struct field returning the field's `Ref`, `as_mut` for enums, `Deref`, `DerefMut` under `for<'a>
-X: Copy`), a builder struct per variant with fields, and for a type with fields `X::project`; next
-to `X`, with its visibility, for a type with fields `XPin<'a>`, for a struct with fields
-`XInit<..>`, and for an enum with fields `XMut<'a, 'e, S>` (an item of the user's with one of those
-names is a duplicate definition).
+`REACH` (the least of the fields', `u64::MAX` without fields), `edit`, calling `fits`, and `store`
+and `shift`: see [Mechanics](#internals)), the constructors, the handle `__NearestEdit<'e, .., S>`,
+for the storage `S` of the region (`set`, `replace`, `update`, `pin`, `Handle`, a method per struct
+field returning the field's `Ref`, `as_mut` for enums, `Deref`, `DerefMut` under `for<'a> X: Copy`),
+a builder struct per variant with fields, and for a type with fields `X::project`; next to `X`, with
+its visibility, for a type with fields `XPin<'a>`, for a struct with fields `XInit<..>`, and for an
+enum with fields `XMut<'a, 'e, S>` (an item of the user's with one of those names is a duplicate
+definition).
 
 - Constructors: `X::new(fields..)` for a struct; one function per variant with fields, in snake
   case. They return `impl Emit<X>` (see [Building](#building)): `new` an `XInit` of its parameters,
-  and the constructor of a variant `V` a `__NearestBuildV<..>` of them, a tuple struct with a type
-  parameter per field and the same `Emit<X>` as `XInit`, which writes the tag first. Its `Emit` is
+  and the constructor of a variant `V` a `__NearestBuildV<..>` of them, a struct with the fields of
+  `V`, each of a type parameter as in `XInit`, whose `Emit<X>` writes the tag first. It is
   `#[diagnostic::do_not_recommend]`, since a user cannot name it. A closure cannot be generic over
   the storage that `Emit::emit` is, so builders are structs.
 - `XInit<__F0, ..>`: for a struct with fields, a struct (tuple-like for a tuple struct) with the
