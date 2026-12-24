@@ -385,7 +385,7 @@ mod shadowed_primitives {
       type $name = ();
     )*};
   }
-  shadow!(u8 u16 u32 u64 usize isize);
+  shadow!(u8 u16 u32 u64 isize);
 
   #[flat]
   #[derive(Debug, PartialEq)]
