@@ -1,4 +1,4 @@
-//! The attribute takes no arguments.
+//! The attribute takes `rename` and nothing else.
 use nearest::flat;
 
 #[flat(copy)]

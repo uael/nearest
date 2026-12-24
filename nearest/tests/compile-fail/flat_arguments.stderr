@@ -1,4 +1,4 @@
-error: `#[flat]` takes no arguments
+error: unknown argument: a struct takes `#[flat(rename = "name")]`
  --> tests/compile-fail/flat_arguments.rs:4:8
   |
 4 | #[flat(copy)]

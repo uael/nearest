@@ -1,4 +1,4 @@
-error: a variant without fields has no constructor to rename
+error: without fields there is no constructor to rename
  --> tests/compile-fail/flat_rename_unit_variant.rs:5:33
   |
 5 | enum E { A(u8), #[flat(rename = "nothing")] B }
