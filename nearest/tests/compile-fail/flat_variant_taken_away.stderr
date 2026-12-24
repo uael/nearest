@@ -1,26 +1,8 @@
-error[E0308]: mismatched types
- --> tests/compile-fail/flat_variant_taken_away.rs:5:1
+error[E0220]: associated type `A` not found for `Self`
+ --> tests/compile-fail/flat_variant_taken_away.rs:7:41
   |
-5 | #[flat]
-  | ^^^^^^^ expected `&E`, found `E`
-  |
-  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
-help: consider dereferencing to access the inner value using the `Deref` trait
-  |
-5 | &*#[flat]
-  | ++
-
-error[E0308]: mismatched types
- --> tests/compile-fail/flat_variant_taken_away.rs:5:1
-  |
-5 | #[flat]
-  | ^^^^^^^ expected `&mut E`, found `E`
-  |
-  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
-help: consider dereferencing to access the inner value using the `Deref` trait
-  |
-5 | &*#[flat]
-  | ++
+7 | enum E { #[cfg_attr(all(), cfg(any()))] A, B(u8), C }
+  |                                         ^ there is an associated type `A` in the trait `nearest::puns::Steps`
 
 error[E0599]: no variant named `A` found for enum `E`
  --> tests/compile-fail/flat_variant_taken_away.rs:7:41
@@ -33,32 +15,3 @@ help: there is a variant with a similar name
 7 - enum E { #[cfg_attr(all(), cfg(any()))] A, B(u8), C }
 7 + enum E { #[cfg_attr(all(), cfg(any()))] B, B(u8), C }
   |
-
-error[E0080]: evaluation panicked: no such field
- --> tests/compile-fail/flat_variant_taken_away.rs:5:1
-  |
-5 | #[flat]
-  | ^^^^^^^ evaluation of `_::<impl nearest::Flat for E>::shift::{constant#1}` failed inside this call
-  |
-note: inside `nearest::__private::variant_offset::<E>`
- --> src/flat.rs
-  |
-  |   T::LAYOUT.variant_field(variant, field).offset()
-  |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-note: inside `nearest::puns::layout::Layout::variant_field`
- --> $RUST/core/src/panic.rs
-  |
-  = note: the failure occurred here
-  |
- ::: $CARGO/puns-$VERSION/src/layout.rs
-  |
-  |     panic!("no such field")
-  |     ----------------------- in this macro invocation
-
-note: erroneous constant encountered
- --> tests/compile-fail/flat_variant_taken_away.rs:5:1
-  |
-5 | #[flat]
-  | ^^^^^^^
-  |
-  = note: this note originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)

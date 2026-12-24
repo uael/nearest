@@ -74,6 +74,19 @@ pub const fn fits_behind<T: Flat, O: Offset>() {
   };
 }
 
+/// The [`REACH`](Flat::REACH) of a type whose fields have those of `fields`: the least one.
+#[must_use]
+pub const fn reach(fields: &[u64]) -> u64 {
+  let (mut least, mut i) = (u64::MAX, 0);
+  while i < fields.len() {
+    if fields[i] < least {
+      least = fields[i];
+    }
+    i += 1;
+  }
+  least
+}
+
 /// Checks that the enum `T`, which has fields, has the `N` variants that `#[flat]` read, with the
 /// tags 0, 1, .. that it writes.
 ///
@@ -1174,7 +1187,7 @@ impl<O: Offset> List<O> {
 
 #[cfg(test)]
 mod tests {
-  use super::aligned;
+  use super::{aligned, limit};
 
   /// Aligned to 8, more than a `u64` on `i686` and `msp430`.
   #[repr(C, align(8))]
@@ -1191,5 +1204,11 @@ mod tests {
     assert!(aligned::<u64>() && aligned::<f64>() && aligned::<i64>() && aligned::<u8>());
     assert!(aligned::<Eight>());
     assert!(!aligned::<Sixteen>());
+  }
+
+  /// The largest multiple of 8 of an `isize`, for a root without pointers.
+  #[test]
+  fn a_region_is_at_most_isize_max() {
+    assert_eq!(limit::<u64>(), isize::MAX as usize - 7);
   }
 }

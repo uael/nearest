@@ -435,16 +435,18 @@ fn a_block_past_the_size_limit_is_not_used() {
   assert!(full.is_err() && r.byte_len() <= LIMIT);
 }
 
+/// An image as long as the limit loads, and one that is a byte longer does not.
 #[test]
 fn bytes_past_the_size_limit_are_invalid() {
-  let r = Region::<Small>::new(Near::from_iter([1u32, 2]));
-  let mut long = r.as_bytes().unwrap().to_vec();
-  assert_eq!(Region::<Small>::from_bytes(&long).map(|r| r.to_vec()), Ok(vec![1, 2]));
-  long.resize(LIMIT + 8, 0);
-  assert_eq!(
-    Region::<Small>::from_bytes(&long).err(),
-    Some(Error::Invalid(nearest::puns::Error::Size))
-  );
+  let load = |bytes: &[u8]| {
+    (Region::<Small>::from_bytes(bytes).map(|r| r.to_vec()), view_in_words::<Small>(bytes))
+  };
+  let mut image = Region::<Small>::new([1, 2]).as_bytes().unwrap().to_vec();
+  image.resize(LIMIT, 0);
+  assert_eq!(load(&image), (Ok(vec![1, 2]), Ok(())));
+  image.push(0);
+  let size = Error::Invalid(nearest::puns::Error::Size);
+  assert_eq!(load(&image), (Err(size), Err(size)));
 }
 
 // ---------------------------------------------------------------------------------------------

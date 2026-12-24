@@ -1,4 +1,5 @@
 //! The valid counterparts of the programs in `compile-fail/`.
+#![allow(non_camel_case_types)]
 use nearest::{Edit, Near, Region, flat};
 
 #[flat]
@@ -12,6 +13,28 @@ struct Inst { op: u8, args: Near<[u32]> }
 struct A { x: u64 }
 #[flat]
 struct S { maybe: Option<Near<u32>> }
+/// Variants with the names of the associated types of `Flat`.
+#[flat]
+enum Named { Edit(u32), Value(Near<Named>), Ref { at: u32, sink: u32 } }
+/// Raw names, and each way to write a variant without fields.
+#[flat]
+enum Forms { r#Raw(u32), r#Pair(u32, u32), Parentheses(), Braces {}, Unit }
+/// Names of several words.
+#[flat]
+enum Words { HTTPServer(u8), X1Y(u8), VecN(u8), Foo_Bar(u8) }
+#[flat]
+struct r#Raw { r#set: u32 }
+
+/// The pinned view has the shape of its type.
+fn shape(pin: FormsPin<'_>) -> u8 {
+  match pin {
+    FormsPin::Raw(_) => 0,
+    FormsPin::Pair(..) => 1,
+    FormsPin::Parentheses() => 2,
+    FormsPin::Braces {} => 3,
+    FormsPin::Unit => 4,
+  }
+}
 
 /// A region is covariant in its storage: one over a longer borrow passes for one over a shorter.
 fn shorter<'a: 'b, 'b>(
@@ -81,6 +104,17 @@ fn main() {
   b.edit().insts().push(Inst::new(5, ()));
   let _ = Region::new(A::new(1));
   let _ = Region::new(S::new(Near::new(1)));
+  let mut n = Region::new(Named::value(Named::r#ref(1, 2)));
+  if let NamedMut::Value(v) = n.edit().as_mut() {
+    v.set(Named::edit(3));
+  }
+  let mut forms: Region<Near<[Forms]>> =
+    Region::new((Forms::raw(1), Forms::pair(2, 3), Forms::Parentheses(), Forms::Braces {}, Forms::Unit));
+  let shapes = (0..5).map(|i| shape(forms.edit().at(i).pin().project()));
+  assert!(shapes.eq(0..5));
+  *Region::new(Raw::new(1)).edit().set_() = 2;
+  let _: Region<Near<[Words]>> =
+    Region::new((Words::http_server(1), Words::x1_y(2), Words::vec_n(3), Words::foo_bar(4)));
 
   let mut bytes = [core::mem::MaybeUninit::<nearest::Word>::uninit(); 32];
   let mut fixed = Region::new_in(Block::new(0, (), None), &mut bytes[..]);
