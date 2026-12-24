@@ -27,8 +27,8 @@ follows its pointers. The loaders check bytes with it alone.
   hidden function of a handle takes no `self`, since a method would hide one of the value, such as
   the `get` of a slice.
 - Public in a private module, because a bound of a public item names them: `aim::Pointee<O>` (see
-  [Pointers and `puns`](#pointers-and-puns)), and `flat::AsSelf`, for the `Deref` of a `Place` to
-  its `T`. A user can neither name nor implement them.
+  [Pointers and `puns`](#pointers-and-puns)), `flat::AsSelf`, for the `Deref` of a `Place` to its
+  `T`, and `near::Pinned`, for the `Unpin` of a `Near`. A user can neither name nor implement them.
 - The feature `alloc` is additive: code that builds without it names every storage, so it builds
   with it. Without it `Region::new` and `Region::from_bytes` go. The loaders that name a storage or
   need none stay, since a check takes no memory. `serde` adds no item.
@@ -359,8 +359,8 @@ another count, the list keeps its spare room, or moves as it grows.
 or assigns values without pointers, `Pin` borrows several places together. A pin holds an address,
 and borrows the handle, so nothing grows the buffer while it lives.
 
-- `Near` holds a `PhantomPinned`, and a stored type is `Unpin` exactly when its fields are. So a
-  `Pin<&mut T>` gives a `&mut T` only for data without pointers: there is [no `&mut` to a
+- `Near` is never `Unpin`, and a stored type is exactly when its fields are. So a `Pin<&mut T>`
+  gives a `&mut T` only for data without pointers: there is [no `&mut` to a
   pointer](#no-mut-to-a-pointer). A hand-written impl of `Unpin` conflicts with that of the macro.
 - `Pin::set` assigns a value held by value, which has no pointer, since [pointers live in a
   region](#pointers-live-in-a-region).

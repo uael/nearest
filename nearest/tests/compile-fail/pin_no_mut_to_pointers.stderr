@@ -2,17 +2,18 @@ error[E0277]: `PhantomPinned` cannot be unpinned
   --> tests/compile-fail/pin_no_mut_to_pointers.rs:12:35
    |
 12 |   let _: &mut Expr = Pin::get_mut(pinned);
-   |                      ------------ ^^^^^^ within `__NearestFields<'_>`, the trait `Unpin` is not implemented for `PhantomPinned`
+   |                      ------------ ^^^^^^ within `nearest::near::Pinned<Expr>`, the trait `Unpin` is not implemented for `PhantomPinned`
    |                      |
    |                      required by a bound introduced by this call
    |
    = note: consider using the `pin!` macro
            consider using `Box::pin` if you need to access the pinned value outside of the current scope
-note: required because it appears within the type `Near<Expr>`
+note: required because it appears within the type `nearest::near::Pinned<Expr>`
   --> src/near.rs
    |
-   | pub struct Near<T: ?Sized, O: Offset = i32> {
-   |            ^^^^
+   | pub struct Pinned<T: ?Sized>(PhantomPinned, PhantomData<*const T>);
+   |            ^^^^^^
+   = note: required for `Near<Expr>` to implement `Unpin`
 note: required because it appears within the type `__NearestFields<'_>`
   --> tests/compile-fail/pin_no_mut_to_pointers.rs:6:1
    |
