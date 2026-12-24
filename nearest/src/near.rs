@@ -417,10 +417,11 @@ impl<T: Flat, O: Offset> Near<[T], O> {
   ///
   /// The iterator need not know how many items it has, as that of a parser does not. What the items
   /// point to stands after the list, so it moves up when the list grows, and the room that no item
-  /// fills goes back in the end. So a region is built in one pass, and its bytes are those of a
-  /// copy, which load as they are. An iterator whose `size_hint` promises all its items saves the
-  /// moves, and the room that the list takes ahead: a storage that does not grow needs some bytes
-  /// more than the region has in the end.
+  /// fills goes back in the end. So a region is built in one pass: its values stand in the order of
+  /// a copy, which a loader takes, and a copy is smaller by a few bytes of padding at most. An
+  /// iterator whose `size_hint` promises all its items saves the moves, and the room that the list
+  /// takes ahead: a storage that does not grow needs some bytes more than the region has in the
+  /// end.
   ///
   /// During an edit, an [`Old`](crate::Old) that holds pointers can be one of the items, or inside
   /// one. What it points to stays where it is, so a list that grows after that moves itself, and

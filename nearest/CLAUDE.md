@@ -366,16 +366,19 @@ pointer is aimed again.
 
 A list that takes the items of an iterator (a builder, `extend`) reserves the lower bound of the
 size hint. If the iterator yields less, the list keeps its spare room. If it yields more, the list
-grows where it is (`List::extend`), so that a parser builds a region in one pass, whose bytes are
-those of a copy:
+grows where it is (`List::extend`), so that a parser builds a region in one pass, whose values stand
+in the order of a copy:
 
 - What stands after the list is then only what its new elements point to. All that was being written
   before them has a lower position. So this tail moves up, by a multiple of its largest alignment,
   and the new elements are aimed again. A pointer within the tail moves with its pointee.
 - An `Old` breaks this, because what it points to stays where it was: a pointer in the tail, or one
-  of an element, can lead out of the tail. The `Sink` counts each `Old` with pointers that it takes
-  (`Sink::moved`). Once there is one, the list moves instead, as after a `push`, and what comes after
-  it then is a new tail.
+  of an element, can lead out of the tail. The `Sink` counts each `Old` that it takes, but for plain
+  data (`Sink::moved`). Once there is one, the list moves instead, as after a `push`, and what comes
+  after it then is a new tail.
+- The largest alignment is that of the whole `Sink`, since to know that of a tail would cost each
+  list more than the gap that it can leave: less than `ALIGN` bytes, where the region has values of
+  several alignments.
 - The list takes as much room again as it has, or an eighth of the tail if that is more, so that a
   long tail moves few times, but at most half of the room that the region has left. It asks the
   storage for more only when that is less than a quarter of the tail. So a block that was made large

@@ -311,18 +311,21 @@ impl<S: Storage> Bump<S> {
     }
   }
 
-  /// The zeroed bytes after those in use, at least `more` of them if the storage gives as many.
+  /// How many zeroed bytes stand after those in use: `more` or above, if the storage gives them,
+  /// and otherwise a half of `more`, a quarter, and so on, for an allocator that is near its limit.
   ///
   /// # Safety
   /// As for [`alloc`](Self::alloc).
-  unsafe fn ahead(this: *mut Self, more: usize) -> usize {
+  unsafe fn ahead(this: *mut Self, mut more: usize) -> usize {
     // SAFETY: per the caller.
     unsafe {
-      let end = (*this).len.saturating_add(more).min((*this).max);
-      if end > (*this).cap {
-        Self::fill(this, end);
+      loop {
+        let end = (*this).len.saturating_add(more).min((*this).max);
+        if end <= (*this).cap || Self::fill(this, end) {
+          return (*this).cap - (*this).len;
+        }
+        more /= 2;
       }
-      (*this).cap - (*this).len
     }
   }
 
@@ -410,7 +413,7 @@ impl<S: Storage + Clone> Clone for Bump<S> {
 /// reference to it outlives a statement.
 pub struct Sink<S> {
   buf: *mut Bump<S>,
-  /// How many values with pointers moved here from another place of the region: what they point to
+  /// How many values came from another place of the region, but for plain data. What they point to
   /// stayed where it was, so it does not stand after them (see [`List::extend`]).
   pub(crate) moved: usize,
   /// Whether something was allocated with each alignment, 1 to [`ALIGN`]. An allocation stores a
@@ -438,10 +441,9 @@ impl<S: Storage> Sink<S> {
     unsafe { Bump::alloc(self.buf, size, align, inset) }
   }
 
-  /// What `n` bytes at the end of the buffer move by a multiple of, to stay aligned: the largest
-  /// alignment that was allocated.
-  fn unit(&self, n: usize) -> usize {
-    if n == 0 { 1 } else { 1 << self.aligned.iter().rposition(|is| *is).unwrap_or(0) }
+  /// The largest alignment that was allocated: what moves by a multiple of it stays aligned.
+  fn unit(&self) -> usize {
+    1 << self.aligned.iter().rposition(|is| *is).unwrap_or(0)
   }
 
   /// # Safety
@@ -980,7 +982,8 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 ///
 /// # Safety
 ///
-/// `emit` writes a valid `T` at `at`, allocating whatever it points to. `plain`, where it returns
+/// `emit` writes a valid `T` at `at`, and allocates in `sink` all that it points to, or adds one to
+/// `Sink::moved`: a list that grows moves what its items allocated. `plain`, where it returns
 /// `Some(v)`, returns a valid `T` whose bytes are all initialized and hold no pointer, written as
 /// `emit` would write it: a list of `T: PLAIN` copies those bytes in place of calling `emit`.
 ///
@@ -1253,7 +1256,7 @@ pub struct List<O> {
 }
 
 /// What stands after a list that takes items, from `at` to the end of the buffer: what its elements
-/// from `first` on point to, and nothing else, as long as no value moved into the region since.
+/// from `first` on point to, and nothing else, as long as [`Sink::moved`] is `moved`.
 #[derive(Clone, Copy)]
 struct Tail {
   first: usize,
@@ -1358,9 +1361,10 @@ impl<O: Offset> List<O> {
 
   /// Appends the items. A full list with nothing after it but what the items so far point to grows
   /// where it is ([`open`](Self::open)), and in the end gives back the room that it did not fill.
-  /// So the values stand in the order of a copy, however many items there are. Any other full list
-  /// moves, and keeps its room then, as after a `push`: else lists that take items in turn would
-  /// move each time.
+  /// So the values stand in the order of a copy, however many items there are. A gap of less than
+  /// [`ALIGN`] bytes can stay after the list, where the region has values of several alignments. Any
+  /// other full list moves, and keeps its room then, as after a `push`: else lists that take items
+  /// in turn would move each time.
   ///
   /// # Safety
   /// As for [`reserve`](Self::reserve).
@@ -1448,9 +1452,14 @@ impl<O: Offset> List<O> {
       let after = tail.len::<T, _>(sink);
       let more = self.cap.max(16).saturating_mul(size).max(after / 8);
       let more = more.min(Bump::ahead(sink.buf, after / 4) / 2).max(size);
-      let more = align_up(more, sink.unit(after));
-      Bump::alloc(sink.buf, more, 1, 0);
-      *tail = self.slide::<T, _>(sink, *tail, tail.at + more, after);
+      // What the next elements point to starts at a multiple of `ALIGN`, so that no gap is left
+      // before it in the end, unless values of several alignments stand there.
+      let to = match after {
+        0 => align_up(tail.at + more, ALIGN),
+        _ => tail.at + align_up(more, sink.unit()),
+      };
+      Bump::alloc(sink.buf, to - tail.at, 1, 0);
+      *tail = self.slide::<T, _>(sink, *tail, to, after);
     }
   }
 
@@ -1463,7 +1472,8 @@ impl<O: Offset> List<O> {
     // SAFETY: per the caller. What stands from `end` to the tail is the room to give back.
     unsafe {
       let after = tail.len::<T, _>(sink);
-      let to = tail.at - ((tail.at - end) & !(sink.unit(after) - 1));
+      let unit = if after == 0 { 1 } else { sink.unit() };
+      let to = tail.at - ((tail.at - end) & !(unit - 1));
       if to < tail.at {
         self.slide::<T, _>(sink, tail, to, after);
         (*sink.buf).len = to + after;
@@ -1476,7 +1486,8 @@ impl<O: Offset> List<O> {
   ///
   /// # Safety
   /// As for [`open`](Self::open), and `to` is a position after the elements, where the bytes up to
-  /// the end of the tail are allocated. It is a multiple of `sink.unit(after)` away from `tail.at`.
+  /// the end of the tail are allocated. It is a multiple of `sink.unit()` away from `tail.at`, unless
+  /// the tail is empty.
   unsafe fn slide<T: Flat, S: Storage>(
     &mut self,
     sink: &mut Sink<S>,
