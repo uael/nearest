@@ -1789,6 +1789,13 @@ fn lengths() -> impl Iterator<Item = u32> {
 /// they have, has the bytes of one whose iterators know it: those of a copy.
 #[test]
 fn a_region_built_in_one_pass_is_as_its_copy() {
+  /// The number is more aligned than all that the blocks hold, and leaves no gap between them.
+  #[flat]
+  #[derive(Debug, PartialEq)]
+  struct Unit {
+    id: u64,
+    blocks: Near<[Block]>,
+  }
   let block = |known, i: u32| {
     let inst = move |i: u32| Inst::new((i % 7) as u8, list(known, (0..i % 5).map(move |a| a * i)));
     let next = i.is_multiple_of(3).then(|| Block::new(i, (), None));
@@ -1796,10 +1803,41 @@ fn a_region_built_in_one_pass_is_as_its_copy() {
   };
   for n in lengths() {
     let [r, known] = [false, true]
-      .map(|known| region(Lst::<Block>::new(list(known, (0..n).map(|i| block(known, i))))));
+      .map(|known| region(Unit::new(7, list(known, (0..n).map(|i| block(known, i))))));
     assert_eq!(r.as_bytes(), known.as_bytes(), "{n} blocks");
-    assert_eq!(*Region::<Lst<Block>>::load(r.as_bytes().unwrap()).unwrap(), *known);
+    assert_eq!(*Region::<Unit>::load(r.as_bytes().unwrap()).unwrap(), *known);
   }
+}
+
+/// A value without pointers leaves nothing where it was, also one with padding. So a list that takes
+/// one in grows where it is, as with a new one.
+#[test]
+fn a_list_that_grows_takes_padded_values_that_move() {
+  #[flat]
+  #[derive(Clone, Copy, Debug, PartialEq)]
+  struct Pad {
+    a: u8,
+    b: u32,
+  }
+  #[flat]
+  struct Pads {
+    from: Near<[Pad]>,
+    to: Near<[Near<[Pad]>]>,
+  }
+  fn fill<E: Emit<Pad>>(to: &mut Edit<'_, Near<[Near<[Pad]>]>, Store>, first: E) {
+    let mut first = Some(first);
+    to.extend(Liar { items: (0..64).map(|_| Near::from_iter(first.take())), hint: 0 });
+  }
+  let pad = Pad { a: 1, b: 2 };
+  let [moved, new] = [true, false].map(|moves| {
+    let mut r = region(Pads::new([pad], ()));
+    let pads = r.edit();
+    let old = pads.from().remove(0);
+    if moves { fill(pads.to(), old) } else { fill(pads.to(), pad) }
+    assert_eq!((r.to.len(), &r.to[0][..], r.to[1].len()), (64, &[pad][..], 0));
+    r.byte_len()
+  });
+  assert_eq!(moved, new);
 }
 
 /// What the elements point to stays aligned when their list grows, for each width of a pointer. A

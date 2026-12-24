@@ -141,6 +141,28 @@ fn a_list_that_grows_in_a_slice() {
   }
 }
 
+/// A storage can hold any number of bytes: a list that grows uses the last ones too.
+#[test]
+fn a_list_that_grows_uses_every_byte() {
+  /// The first bytes of an array.
+  struct First([MaybeUninit<nearest::Word>; 8], usize);
+  // SAFETY: the bytes are those of an array, which is a storage, but for some at its end.
+  unsafe impl nearest::Storage for First {
+    unsafe fn bytes(this: *const Self) -> NonNull<[u8]> {
+      // SAFETY: per the caller.
+      let (all, len) = unsafe { (nearest::Storage::bytes(&raw const (*this).0), (*this).1) };
+      NonNull::slice_from_raw_parts(all.cast(), len)
+    }
+  }
+  for n in 1..12_u32 {
+    let len = size_of::<Near<[u32]>>() + 2 * size_of::<i32>() + n as usize * size_of::<u32>();
+    let storage = First([MaybeUninit::uninit(); 8], len);
+    let r = nearest::Region::<Near<[u32]>, _>::new_in(list(false, 0..n), storage);
+    assert!(r.iter().copied().eq(0..n));
+    assert_eq!(r.byte_len(), len);
+  }
+}
+
 /// A storage too small for a value panics, and for an image is `Error::Alloc`.
 #[test]
 fn a_storage_too_small() {

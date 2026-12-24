@@ -1,7 +1,7 @@
 use core::{
   convert::Infallible,
   marker::PhantomData,
-  mem::{MaybeUninit, needs_drop, offset_of},
+  mem::{self, MaybeUninit, needs_drop, offset_of},
   num::NonZero,
   ptr, slice,
 };
@@ -413,12 +413,19 @@ impl<S: Storage + Clone> Clone for Bump<S> {
 /// reference to it outlives a statement.
 pub struct Sink<S> {
   buf: *mut Bump<S>,
-  /// How many values came from another place of the region, but for plain data. What they point to
-  /// stayed where it was, so it does not stand after them (see [`List::extend`]).
+  /// How many values with pointers came from another place of the region. What they point to stayed
+  /// where it was, so it does not stand after them (see [`List::extend`]).
   pub(crate) moved: usize,
-  /// Whether something was allocated with each alignment, 1 to [`ALIGN`]. An allocation stores a
-  /// constant here, which costs less than to keep the largest one.
-  aligned: [bool; ALIGN.ilog2() as usize + 1],
+  aligned: Aligned,
+}
+
+/// Whether something was allocated with each alignment, 1 to [`ALIGN`]. An allocation stores a
+/// constant there, which costs less than to keep the largest one.
+type Aligned = [bool; ALIGN.ilog2() as usize + 1];
+
+/// Adds the alignments of `from` to those of `to`.
+fn join(to: &mut Aligned, from: Aligned) {
+  to.iter_mut().zip(from).for_each(|(to, from)| *to |= from);
 }
 
 impl<S: Storage> Sink<S> {
@@ -441,7 +448,8 @@ impl<S: Storage> Sink<S> {
     unsafe { Bump::alloc(self.buf, size, align, inset) }
   }
 
-  /// The largest alignment that was allocated: what moves by a multiple of it stays aligned.
+  /// The largest alignment that was allocated, since [`List::extend`] last began a tail: what moves
+  /// by a multiple of it stays aligned.
   fn unit(&self) -> usize {
     1 << self.aligned.iter().rposition(|is| *is).unwrap_or(0)
   }
@@ -1376,6 +1384,8 @@ impl<O: Offset> List<O> {
     // The room that the list keeps: what it had before, or what its last move made.
     let mut cap = self.cap;
     let mut tail = self.tail::<T, _>(sink);
+    // The alignments of the sink before the tail began, which do not count for it.
+    let mut before = Aligned::default();
     loop {
       // Fast path: fill the room in one internal iteration, with no growth check. Plain values
       // are written straight through `base`, which is read again after anything else, since
@@ -1408,7 +1418,7 @@ impl<O: Offset> List<O> {
       // moved here. Then element `len` is within the room.
       unsafe {
         if let Some(tail) = tail.as_mut().filter(|tail| tail.moved == sink.moved) {
-          self.open::<T, _>(sink, tail);
+          self.open::<T, _>(sink, tail, &mut before);
         } else {
           self.move_block::<T, _>(sink, 1);
           cap = self.cap;
@@ -1424,6 +1434,7 @@ impl<O: Offset> List<O> {
       // SAFETY: per the caller; the items wrote the tail.
       unsafe { self.close::<T, _>(sink, tail, cap) };
     }
+    join(&mut sink.aligned, before);
   }
 
   /// What stands after the list, if that is nothing yet.
@@ -1443,20 +1454,29 @@ impl<O: Offset> List<O> {
   /// used up first.
   ///
   /// # Safety
-  /// As for [`reserve`](Self::reserve), and `tail` is what stands after the list.
-  unsafe fn open<T: Flat, S: Storage>(&mut self, sink: &mut Sink<S>, tail: &mut Tail) {
+  /// As for [`reserve`](Self::reserve), and `tail` is what stands after the list. The caller joins
+  /// `before` to the alignments of the sink again once the list is complete.
+  unsafe fn open<T: Flat, S: Storage>(
+    &mut self,
+    sink: &mut Sink<S>,
+    tail: &mut Tail,
+    before: &mut Aligned,
+  ) {
     let size = size_of::<T>();
     // SAFETY: the sink's buffer is live, and each access ends with its statement. The tail moves
     // within the bytes that it had and the new ones.
     unsafe {
       let after = tail.len::<T, _>(sink);
       let more = self.cap.max(16).saturating_mul(size).max(after / 8);
-      let more = more.min(Bump::ahead(sink.buf, after / 4) / 2).max(size);
-      // What the next elements point to starts at a multiple of `ALIGN`, so that no gap is left
-      // before it in the end, unless values of several alignments stand there.
-      let to = match after {
-        0 => align_up(tail.at + more, ALIGN),
-        _ => tail.at + align_up(more, sink.unit()),
+      let room = Bump::ahead(sink.buf, after / 4);
+      let more = more.min(room / 2).max(size);
+      let to = if after == 0 {
+        // What the next elements point to begins here, at a multiple of `ALIGN` if there is room, so
+        // that no gap is left before it in the end, unless values of several alignments stand there.
+        join(before, mem::take(&mut sink.aligned));
+        align_up(tail.at + more, ALIGN).min(tail.at + room.max(size))
+      } else {
+        tail.at + align_up(more, sink.unit())
       };
       Bump::alloc(sink.buf, to - tail.at, 1, 0);
       *tail = self.slide::<T, _>(sink, *tail, to, after);

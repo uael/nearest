@@ -49,7 +49,8 @@ use crate::{
 /// its bytes behind, so a region in an array, which does not grow, needs room for them too.
 /// [`Region::byte_len`](crate::Region::byte_len) counts all of them. A list whose iterator has more
 /// items than it promises takes room ahead while it is built, at most half of what an array has
-/// left, and gives back what it does not fill.
+/// left, and gives back what it does not fill, but for less than 8 bytes where its elements point to
+/// values of several alignments.
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -418,14 +419,14 @@ impl<T: Flat, O: Offset> Near<[T], O> {
   /// The iterator need not know how many items it has, as that of a parser does not. What the items
   /// point to stands after the list, so it moves up when the list grows, and the room that no item
   /// fills goes back in the end. So a region is built in one pass: its values stand in the order of
-  /// a copy, which a loader takes, and a copy is smaller by a few bytes of padding at most. An
-  /// iterator whose `size_hint` promises all its items saves the moves, and the room that the list
-  /// takes ahead: a storage that does not grow needs some bytes more than the region has in the
-  /// end.
+  /// a copy, which a loader takes. A copy has as many bytes, or less than 8 fewer for each such list
+  /// whose items point to values of several alignments. An iterator whose `size_hint` promises all
+  /// its items saves the moves, and the room that the list takes ahead: a storage that does not grow
+  /// needs some bytes more than the region has in the end.
   ///
   /// During an edit, an [`Old`](crate::Old) that holds pointers can be one of the items, or inside
-  /// one. What it points to stays where it is, so a list that grows after that moves itself, and
-  /// leaves its old bytes in the region until you compact it.
+  /// one. What it points to stays where it is. So the list keeps the room that it took ahead, and if
+  /// it grows after that, it moves, and leaves its old bytes in the region until you compact it.
   ///
   /// # Examples
   ///
