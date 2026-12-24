@@ -199,9 +199,9 @@ pub use storage::{Buf, Storage, Word};
 /// | `Near<T>` | the handle of the `T` | |
 /// | plain data, `Near<[T]>`, `Near<str>`, `Option<Near<T>>` | [`Place`] | listed on its page |
 ///
-/// Every handle also has `set`, `replace`, `update` and `pin`, which [`Place`] documents. It
-/// dereferences to the value, mutably if the value is plain data (`T: Copy`). It is neither `Send`
-/// nor `Sync`: an edit stays on one thread.
+/// Every handle also has `set`, `replace` and `update`, and every one but a [`Plain`] has `pin`:
+/// [`Place`] documents them. A handle dereferences to the value, mutably if the value is plain data
+/// (`T: Copy`). It is neither `Send` nor `Sync`: an edit stays on one thread.
 ///
 /// A handle is a `&mut Edit<T>`, but that of plain data is a [`Plain`], so that one star reaches
 /// the value: `*c.hits() += 1`. Its [`edit`](Plain::edit) is the `&mut Edit<T>`, which has `pin`. A

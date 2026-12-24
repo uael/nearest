@@ -59,7 +59,7 @@ pub fn load_table(bytes: &[u8]) -> Option<&Table> {
   nearest::view(bytes).ok()
 }
 
-// A list of numbers is not walked: its pointer, its length, and that is all.
+// A list of numbers is not walked: the check reads its pointer, its capacity and its length.
 #[unsafe(no_mangle)]
 pub fn load_numbers(bytes: &[u8]) -> Option<&Numbers> {
   nearest::view(bytes).ok()

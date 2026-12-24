@@ -2494,6 +2494,22 @@ fn a_region_is_aligned_to_8() {
   assert_eq!(nearest::view::<Lst<Word>>(copy.as_bytes().unwrap()).map(|l| l.items.len()), Ok(9));
 }
 
+/// `view` checks the addresses at which the bytes are: here a pointer at 4 modulo 8, to a `Word` at a
+/// multiple of 8. In a region the pointer is at a multiple of 8, and the `Word` is not.
+#[test]
+fn view_checks_addresses() {
+  #[repr(align(8))]
+  struct Bytes([u8; 16]);
+
+  let mut bytes = Bytes([0; 16]);
+  bytes.0[4..8].copy_from_slice(&4i32.to_ne_bytes());
+  bytes.0[8..].copy_from_slice(&7u64.to_ne_bytes());
+  let bytes = &bytes.0[4..];
+  assert_eq!(nearest::view::<Near<Word>>(bytes).map(|w| w.value), Ok(7));
+  let refused = nearest::Error::Invalid(nearest::puns::Error::Validity { at: 0 });
+  assert_eq!(Region::<Near<Word>>::load(bytes).err(), Some(refused));
+}
+
 /// An edit keeps the bytes of padding, which `as_bytes` gives: elements that move, and an old value
 /// that comes back, are copied as bytes. Under Miri, reading one that a copy lost is an error.
 #[test]

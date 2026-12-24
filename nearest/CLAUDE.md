@@ -47,10 +47,12 @@ it.
 
 ## Layout
 
-A position counts from the root, which is at 0. Byte 0 is aligned to `ALIGN = 8` on every target,
-which is also the largest alignment of a position. So a position aligned for a type is an address
-aligned for it, and a check of `puns` by address is one by position. Offsets and lengths are read
-and written unaligned. Below, `w` is `size_of::<O>()`.
+A position counts from the root, which is at 0. Byte 0 of a region is aligned to `ALIGN = 8` on
+every target, which is also the largest alignment of a position. So a position aligned for a type is
+an address aligned for it, and a check of `puns` by address is one by position. `view` takes bytes
+at any address: those that it accepts at 4 modulo 8 may be none of a region
+(`view_checks_addresses`). Offsets and lengths are read and written unaligned. Below, `w` is
+`size_of::<O>()`.
 
 | Stored | Its bytes |
 |---|---|
@@ -90,17 +92,18 @@ states it. Why the contract asks what it asks:
 
 - The bytes are a two's complement integer in the byte order of the layout, and no encoding of the
   type's own: `puns` reads them so, and an image written with one offset loads as the type with
-  another of the same width and byte order.
+  another of the same width and byte order, if its `LIMIT` is not below the length of the image.
 - `from_isize(0)` is all zero bytes, so zeroed memory reads as an empty list, and a `None` is never
   read as a `Near`.
 - Neither function panics: between the allocation of a pointee and the link to it, the place would
   keep a zero `Near` (see [A panic leaves a valid value](#a-panic-leaves-a-valid-value)).
 
-**Valid offsets.** A region holds only what `from_isize` makes of a number within `LIMIT`. A load
-refuses the others, since `puns` reads an integer of any width. A distance that leads out of the
-bytes, or a length that does not fit in them, is refused, and the bytes are never longer than the
-`LIMIT` of a pointer in them. So a 32-bit target refuses an `i64` of 2^32 + 8, which `to_isize`
-would truncate to 8.
+**Valid offsets.** Every distance and length in a region is what `from_isize` makes of a number
+within `LIMIT`. A load refuses the others, since `puns` reads an integer of any width. A distance
+that leads out of the bytes, or a length that does not fit in them, is refused, and the bytes are
+never longer than the `LIMIT` of a pointer in them. So a 32-bit target refuses an `i64` of 2^32 + 8,
+which `to_isize` would truncate to 8. The capacity of a loaded list can be one that `isize` does not
+hold, since no region reads it (see [Bytes](#bytes)).
 
 `near::offset::<O>()`, a `const` block, checks the half of the contract that a layout tells. Every
 function that reads or writes the bytes of an `O` calls it, the checked loaders through the `store`
@@ -140,8 +143,9 @@ region can hold a value that `as_bytes` saves and that no loader takes
 
 Only what cannot be known before:
 
-- **Size.** Growing past the limit, or past what the storage gives, panics before anything changes,
-  as the capacity overflow of a `Vec` does. `from_bytes_in` returns an error instead.
+- **Size.** Growing past the limit, or past what the storage gives, panics before the region takes
+  the bytes, as the capacity overflow of a `Vec` does. The value is then as it was, and what the
+  edit took before stays in use. `from_bytes_in` returns an error instead.
 - **Indices.** `at`, `insert`, `remove` and `swap` panic out of bounds. `try_at` returns `None`.
 - **One use of a storage.** A storage and an allocator are code of the user, which may hold a handle
   or an `Old` of the very region that waits for it. While a value of a region is copied into another
@@ -236,7 +240,7 @@ assumption is written and tested. A target of 16 bits cannot run under Miri: ass
 |---|---|
 | A region is aligned to 8, and so is every position that a type needs | the contract of `Storage`: `Buf` allocates with that alignment, and `Word`, the element of an array and of a slice, is aligned to `ALIGN` (a `const` assertion). `fits` refuses a type more aligned. `a_region_is_aligned_to_8` in two allocators and `an_array_and_a_slice_are_aligned_to_8`, under Miri on `i686`, where a `u64` is aligned to 4 |
 | An offset is 2, 4 or 8 bytes | `near::offset` |
-| The integer of an offset fits `isize` | [Valid offsets](#offsets); `integers_wider_than_isize_are_invalid`, under Miri on `i686` |
+| The integer of a distance or of a length fits `isize` | [Valid offsets](#offsets); `integers_wider_than_isize_are_invalid`, under Miri on `i686` |
 | A distance fits `isize` | `limit`, which `isize::MAX` caps |
 | `usize` has at least 16 bits | Rust has no narrower one |
 | The bytes of an offset are the integer that `to_isize` reads | the contract of `Offset`; `contract` (`tests/width.rs`), for every offset of the tests, under Miri on `i686` and `s390x` |
@@ -398,9 +402,10 @@ storage only when that holds less than the need, first for the larger number, th
 alone. So nothing moves in the room that `reserve` made.
 
 So any storage that keeps its contract is sound. A region reads only below `len`, where it wrote
-every byte, and the bytes are its own. They are aligned for every stored type (`fits`), and no more
-than the limit, so every offset fits. A storage that does not give the bytes makes a region panic
-where the heap would grow, before anything changes.
+every byte but the padding that a `&mut` of the user overwrote, and the bytes are its own. They are
+aligned for every stored type (`fits`), and no more than the limit, so every offset fits. A storage
+that does not give the bytes makes a region panic where the heap would grow, before it takes the
+bytes.
 
 ## Bytes
 
