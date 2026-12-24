@@ -373,3 +373,31 @@ fn a_value_that_breaks_a_rule_is_saved_not_loaded() {
     Some(nearest::Error::Invalid(Validity { at }))
   );
 }
+
+/// A module where the names of primitive types mean other types: the code that `#[flat]` writes
+/// there names those of `core`.
+mod shadowed_primitives {
+  use nearest::{Near, Region, flat};
+
+  macro_rules! shadow {
+    ($($name:ident)*) => {$(
+      #[expect(non_camel_case_types, dead_code, reason = "a name that the generated code uses")]
+      type $name = ();
+    )*};
+  }
+  shadow!(u8 u16 u32 u64 isize);
+
+  #[flat]
+  #[derive(Debug, PartialEq)]
+  enum Cell {
+    Empty,
+    One(bool),
+    Two(bool, bool),
+  }
+
+  #[test]
+  fn the_fields_of_a_variant_are_written_where_they_are() {
+    let r = Region::<Near<[Cell]>>::new((Cell::one(true), Cell::two(false, true), Cell::Empty));
+    assert_eq!(r[..], [Cell::One(true), Cell::Two(false, true), Cell::Empty]);
+  }
+}

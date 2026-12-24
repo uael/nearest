@@ -111,6 +111,11 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
   let [sink, at, buf, base, d] =
     ["sink", "at", "buf", "base", "d"].map(|s| Ident::new(s, Span::mixed_site()));
   let np = quote!(::nearest::__private);
+  // The primitive types of `core`: the module of the type may give their names other meanings.
+  let [u8_, u64_, usize_, isize_] = ["u8", "u64", "usize", "isize"].map(|name| {
+    let name = Ident::new(name, Span::call_site());
+    quote!(::core::primitive::#name)
+  });
   let pin = quote!(::core::pin::Pin);
   let handle = format_ident!("__NearestEdit");
   let pin_name = format_ident!("{name}Pin");
@@ -165,7 +170,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         unsafe fn emit<#st: ::nearest::Storage>(
           self,
           #sink: &mut #np::Sink<#st>,
-          #at: usize,
+          #at: #usize_,
         ) {
           #np::fits::<#self_ty>();
           let #destructure = self;
@@ -375,7 +380,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         mirrors.push(quote! {
           #[repr(C)]
           #[allow(dead_code)]
-          struct #mirror #impl_g (u8, #(#tys,)* ::core::marker::PhantomData<fn() -> #self_ty>)
+          struct #mirror #impl_g (#u8_, #(#tys,)* ::core::marker::PhantomData<fn() -> #self_ty>)
             #where_c;
         });
         field_tys.extend(tys.iter().cloned());
@@ -391,7 +396,7 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         shift_arms
           .push(quote!(#tag => { #(<#tys as ::nearest::Flat>::shift(#base, #at + #offs, #d);)* }));
         let doc = format!("Builds `{name}::{vname}` from its fields, in declaration order.");
-        let tag_emit = quote!(::nearest::Emit::<u8>::emit(#tag, #sink, #at););
+        let tag_emit = quote!(::nearest::Emit::<#u8_>::emit(#tag, #sink, #at););
         let cname = renames[i].clone().unwrap_or_else(|| snake(vname));
         let at = renames[i].as_ref().unwrap_or(vname);
         if cname.unraw() == "project" {
@@ -549,8 +554,8 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
   // fields, the default).
   let reach = (!field_tys.is_empty()).then(|| {
     quote! {
-      const REACH: u64 = {
-        let mut reach = u64::MAX;
+      const REACH: #u64_ = {
+        let mut reach = #u64_::MAX;
         #(if <#field_tys as ::nearest::Flat>::REACH < reach {
           reach = <#field_tys as ::nearest::Flat>::REACH;
         })*
@@ -588,18 +593,18 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
         #reach
         unsafe fn edit<#lt, #e: #lt, #st: ::nearest::Storage + #e>(
           #buf: *mut #np::Bump<#st>,
-          #at: usize,
+          #at: #usize_,
         ) -> &#lt mut Self::Edit<#e, #st> {
           #np::fits::<Self>();
           #built
           let raw = unsafe { #np::Raw::<#e, Self, #st>::new(#buf, #at) };
           unsafe { &mut *(::core::ptr::from_mut(raw) as *mut #handle #h_ty) }
         }
-        unsafe fn store<#st: ::nearest::Storage>(&self, #sink: &mut #np::Sink<#st>, #at: usize) {
+        unsafe fn store<#st: ::nearest::Storage>(&self, #sink: &mut #np::Sink<#st>, #at: #usize_) {
           #np::fits::<Self>();
           unsafe { #store }
         }
-        unsafe fn shift(#base: *mut u8, #at: usize, #d: isize) {
+        unsafe fn shift(#base: *mut #u8_, #at: #usize_, #d: #isize_) {
           unsafe { #shift }
         }
       }
