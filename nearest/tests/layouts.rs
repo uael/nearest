@@ -93,6 +93,27 @@ fn generic_types() {
 // -------------------------------------------------------------------------------------------------
 // Numbers of a fixed byte order, and pointers read as bytes
 
+/// A type that points at itself, with a type parameter.
+#[flat]
+struct Chain<T> {
+  value: T,
+  next: Option<Near<Chain<T>>>,
+}
+
+/// `puns` checks such a type in a loop, so valid bytes load at every depth.
+#[test]
+fn a_generic_type_that_points_at_itself_loads_at_every_depth() {
+  let depth = if cfg!(miri) { 100 } else { 1000 };
+  let mut r = Region::new(Chain::new(0u32, None));
+  let mut last = r.edit();
+  for value in 1..depth {
+    last = last.next().insert(Chain::new(value, None));
+  }
+  let loaded = Region::<Chain<u32>>::from_bytes(r.as_bytes().unwrap()).unwrap();
+  let chain = std::iter::successors(Some(&*loaded), |link| link.next.as_deref());
+  assert_eq!(chain.map(|link| link.value).collect::<Vec<_>>(), (0..depth).collect::<Vec<_>>());
+}
+
 /// Numbers of a given byte order are stored as their bytes are, and edited in place.
 #[flat]
 #[derive(Debug, PartialEq, Eq)]

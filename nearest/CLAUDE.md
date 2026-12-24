@@ -472,22 +472,25 @@ and `Plain` default it to `Buf<Global>` with `alloc`.
 ## Generated code
 
 On the type itself, `#[flat]` adds `::nearest::Flat` to the bounds of each type parameter, and
-puts `#[derive(::nearest::puns::Pun)]` and `#[pun(crate = ::nearest::puns, bound())]` (without
+puts `#[derive(::nearest::puns::Pun)]` and `#[pun(crate = ::nearest::puns, bound(T: Pun))]` (without
 `bound` for a type without type parameters, which `puns` refuses on an enum without fields) first
-(so that the user's `#[pun(..)]` attributes, which it leaves as they are, come after the derive
-that reads them). This is the derive of `puns`, not code of this crate's: the layout of the type is
-what `puns` finds (`#[repr(C)]` for a struct, `#[repr(u8)]` for an enum, as `#[flat]` makes them),
-and every field type must be `Pun` (every `Flat` type is). The bounds of `Pun` are those of the
-type, every type parameter `Flat` among them, and so `Pun`, which a layout needs, and none that the
-derive would find from the fields (`bound()`): through pointers, the bounds of types that hold each
-other would go round in a circle (a user's `#[pun(bound(..))]` adds to them). The bound is on the
-type, not only on the impls of `#[flat]`, so that the impls that the derives of `core` write
+(so that the user's `#[pun(..)]` attributes, which it leaves as they are, come after the derive that
+reads them). This is the derive of `puns`, not code of this crate's: the layout of the type is what
+`puns` finds (`#[repr(C)]` for a struct, `#[repr(u8)]` for an enum, as `#[flat]` makes them), and
+every field type must be `Pun` (every `Flat` type is). The bounds of `Pun` are those of the type,
+and none that the derive would find from the fields: through pointers, the bounds of types that hold
+each other would go round in a circle (a user's `#[pun(bound(..))]` adds to them). `bound(T: Pun)`
+names `Pun` for each type parameter `T`, though `Flat` implies it, since the derive reads the text
+of a bound: without it the type has no identity in `puns`, which then checks the pointees of a type
+that points at itself nested in each other, and refuses valid bytes a few levels deep. The bound is
+on the type, not only on the impls of `#[flat]`, so that the impls that the derives of `core` write
 (`Debug`, which reads the pointees) have it, and the user does not write it: written twice, clippy
-reports it. A derive rather than an implementation written by `#[flat]`: the items of `Pun` are `puns`'s own, which it may change,
-and the derive is how it writes them for a struct or an enum. Consequences for a user: a type that
-derives `Pun` itself conflicts, and the field types of a `pub` type must be as visible as it is
-(the derive names them in public associated types). Deriving `Pun` exposes no more than `#[flat]`
-did: a loader already made any value whose fields are valid from bytes.
+reports it. A derive rather than an implementation written by `#[flat]`: the items of `Pun` are
+`puns`'s own, which it may change, and the derive is how it writes them for a struct or an enum.
+Consequences for a user: a type that derives `Pun` itself conflicts, and the field types of a `pub`
+type must be as visible as it is (the derive names them in public associated types). Deriving `Pun`
+exposes no more than `#[flat]` did: a loader already made any value whose fields are valid from
+bytes.
 
 For a type `X`, `#[flat]` emits, inside `const _: () = { .. }`, the `Flat` impl (`Edit<'e, S>`,
 `REACH` (the least of the fields', left at the default without fields), `edit`, calling `fits`, and

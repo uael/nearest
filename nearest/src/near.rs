@@ -392,7 +392,6 @@ impl<T: Flat, O: Offset> Near<[T], O> {
   /// let r = Region::new(Squares::new(Near::from_iter((1..4).map(|i| i * i))));
   /// assert_eq!(r.values[..], [1, 4, 9]);
   /// ```
-  #[expect(clippy::should_implement_trait, reason = "a builder, not a `Near<[T]>`")]
   pub const fn from_iter<I: IntoIterator<Item: Emit<T>>>(items: I) -> impl Emit<Self> {
     Seq(items)
   }

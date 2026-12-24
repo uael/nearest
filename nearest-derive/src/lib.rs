@@ -556,13 +556,15 @@ fn expand(attr: TokenStream, mut input: DeriveInput) -> syn::Result<TokenStream>
   // The type is a `Pun` type: its layout and its valid values, for `puns` (the crate that
   // `nearest` re-exports), which checks loaded bytes, reads a value as another type, and reads
   // the `#[pun(..)]` attributes of the user. First, so that those come after the derive. Bounded
-  // by the bounds of the type, every type parameter `Flat` among them, and so `Pun`, which is what
-  // a layout needs, and what gives the type an identity (`puns` reads a pointer to it as the same
-  // pointer only then), and by nothing that the derive would find from the fields (`bound()`):
-  // through pointers, the bounds of types that hold each other would go round in a circle. `puns`
-  // takes `bound` only where there are bounds to write: an enum without fields has no type
-  // parameter.
-  let bound = input.generics.type_params().next().map(|_| quote!(, bound()));
+  // by the bounds of the type, and by nothing that the derive would find from the fields: through
+  // pointers, the bounds of types that hold each other would go round in a circle. Each type
+  // parameter is bounded by `Pun` by name, though `Flat` implies it, since the derive reads the
+  // text of a bound: a type with a parameter that it does not see as `Pun` has no identity. `puns`
+  // does not know then that a pointer leads to the same type, checks the pointees nested in each
+  // other, and refuses valid bytes a few levels deep. `puns` takes `bound` only where there are
+  // bounds to write: an enum without fields has no type parameter.
+  let puns: Vec<_> = type_params.iter().map(|p| quote!(#p: ::nearest::puns::Pun)).collect();
+  let bound = (!puns.is_empty()).then(|| quote!(, bound(#(#puns),*)));
   input.attrs.insert(0, parse_quote!(#[pun(crate = ::nearest::puns #bound)]));
   input.attrs.insert(0, parse_quote!(#[derive(::nearest::puns::Pun)]));
   // A pinned value must keep its pointers, so the type is `Unpin` exactly when its fields are.
