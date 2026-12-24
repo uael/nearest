@@ -364,10 +364,10 @@ pointer is aimed again.
 
 A list that takes the items of an iterator (a builder, `extend`) reserves the lower bound of the
 size hint. For the items after it, a list at the end takes as much room again as it has, as far as
-that room is zeroed already, and gives back what it did not fill (`List::extend`). It gives back
-only what it took in this call, which is still zero, as [the bytes in use](#the-bytes-in-use) need:
-the room that it had before can hold elements that left it. If the iterator yields less than its
-hint, the list keeps its spare room.
+that room is zeroed already, and gives back what it did not fill (`List::extend`). That is still
+zero, as [the bytes in use](#the-bytes-in-use) need. It keeps the room that it had before, which can
+hold elements that left it, and the room of a move, or lists that take items in turn would move each
+time. If the iterator yields less than its hint, the list keeps its spare room.
 
 ## The pinned view
 
@@ -440,7 +440,8 @@ types. It has no header and no version.
   instantiated anyway, and for `view` that of the default, or of an empty array without `alloc`.
 - **The capacity of a loaded list is not trusted** (`List::read`): the check claims the elements in
   use, so the room after them can hold other values. Such a list is full, and its first push moves
-  it, unless the bytes end with it.
+  it, unless the bytes end with it. Room that it takes there and does not fill, as when an iterator
+  panics, is lost.
 - **`from_bytes_in`** copies first and checks the copy, so that the bytes may have any alignment.
   Its `unsafe` steps are that copy and the slice of the copied bytes. `view` has none.
 - **The depth of the data** costs no recursion, and a check takes no memory from its caller. `puns`

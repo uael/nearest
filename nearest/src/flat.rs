@@ -1162,8 +1162,8 @@ macro_rules! tuples {
 tuples!(A a B b C c D d E e F f G g H h I i J j K k L l M m N n P p Q q);
 
 /// A list block `[cap][len][elements]` in a buffer, its lengths `O`s: `head` is the position
-/// of `len`, and `len` and `cap` are the values in use. `new` writes the capacity of a block, and
-/// the builder writes the length in `finish`.
+/// of `len`, and `len` and `cap` are the values in use. What makes room writes the capacity, and
+/// `finish` the length.
 pub struct List<O> {
   pub head: usize,
   pub len: usize,
@@ -1194,8 +1194,8 @@ impl<O: Offset> List<O> {
   ///
   /// The capacity of a block in the image that the region was loaded from is not trusted: the
   /// check of the image claims the elements in use only, so the room after them may hold other
-  /// values. Such a list is full, and moves on its first push. The room of a block after the
-  /// image was made by the region.
+  /// values. Such a list is full: it moves on its first push, or grows where it is if the bytes
+  /// end with it. The room of a block after the image was made by the region.
   ///
   /// # Safety
   /// `at` holds a `Near<[T], O>` in `buf`.
@@ -1257,8 +1257,9 @@ impl<O: Offset> List<O> {
     true
   }
 
-  /// Appends the items. The room that it takes ahead, for items that do not come, goes back to the
-  /// buffer if nothing stands after the list.
+  /// Appends the items. A list that grows where it is takes room ahead, and gives back what it did
+  /// not fill if nothing stands after it. One that moved keeps its room, as after a `push`: else
+  /// lists that take items in turn would move each time.
   ///
   /// # Safety
   /// As for [`reserve`](Self::reserve).
@@ -1267,7 +1268,8 @@ impl<O: Offset> List<O> {
     sink: &mut Sink<S>,
     mut items: impl Iterator<Item: Emit<T>>,
   ) {
-    let cap = self.cap;
+    // The room that the list keeps: what it had before, or what its last move made.
+    let mut cap = self.cap;
     loop {
       // Fast path: fill the room in one internal iteration, with no growth check. Plain values
       // are written straight through `base`, which is read again after anything else, since
@@ -1298,24 +1300,27 @@ impl<O: Offset> List<O> {
       let Some(item) = items.next() else { break };
       // SAFETY: per the caller; then element `len` is within the room.
       unsafe {
-        self.reserve::<T, _>(sink, 1, self.cap.max(4));
+        if self.reserve::<T, _>(sink, 1, self.cap.max(4)) {
+          cap = self.cap;
+        }
         item.emit(sink, self.elem::<T>(self.len));
       }
       self.len += 1;
     }
-    // SAFETY: the sink's buffer is live. If the list grew here, it filled the room that it had
-    // before, and nothing was written into the rest of the new one, which is still zero.
+    let kept = self.len.max(cap);
+    // SAFETY: the sink's buffer is live. A list grows once it is full, so the room up to `cap` was
+    // filled if there is more of it now, and nothing was written past `kept`: those bytes are zero.
     unsafe {
-      if self.len < self.cap && cap < self.cap && self.elem::<T>(self.cap) == (*sink.buf).len {
-        (*sink.buf).len = self.elem::<T>(self.len);
-        self.cap = self.len;
-        sink.write_len::<O>(self.head - size_of::<O>(), self.cap);
+      if kept < self.cap && self.elem::<T>(self.cap) == (*sink.buf).len {
+        (*sink.buf).len = self.elem::<T>(kept);
+        self.cap = kept;
+        sink.write_len::<O>(self.head - size_of::<O>(), kept);
       }
     }
   }
 
-  /// Writes the length of a built list, and links `at` to it. Its capacity is in the header
-  /// already: every block comes from `new`, which writes it.
+  /// Writes the length of the list, and links `at` to it. Its capacity is in the header already:
+  /// what makes room writes it, and that of a loaded list is never read.
   ///
   /// # Safety
   /// `self` is a block of `T`s in the sink's buffer whose first `len` elements are valid, and

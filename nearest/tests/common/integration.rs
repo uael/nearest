@@ -1174,6 +1174,22 @@ fn a_list_at_the_end_grows_where_it_is() {
   assert_eq!(back.items[1][7..], [0, 1, 2, 3, 4]);
 }
 
+/// A list that has to move keeps the room of its new block. So lists that take items in turn move
+/// seldom, whether the items come by a `push` or from an iterator that does not know their number.
+#[test]
+fn a_list_that_moves_keeps_its_room() {
+  let new = || region(Lst::<Near<[u32]>>::new(((), ())));
+  let (mut pushed, mut extended) = (new(), new());
+  for i in 0..if cfg!(miri) { 20 } else { 200 } {
+    for k in 0..2 {
+      pushed.edit().items().at(k).push(i);
+      extended.edit().items().at(k).extend([i, 0].into_iter().filter(|x| *x == i).take(1));
+    }
+  }
+  assert_eq!(extended, pushed);
+  assert_eq!(extended.byte_len(), pushed.byte_len());
+}
+
 /// The room that a list gives back is zero, so it keeps the one that held elements before.
 #[test]
 fn a_list_keeps_the_room_that_it_used() {

@@ -302,7 +302,7 @@ fn quad(i: u8) -> [u8; 4] {
 
 /// Built, then edited every way that makes or moves a list block (pushes past the capacity,
 /// insertions, removals, `retain`, `swap`, a list moved from one place to another), compacted,
-/// cloned, and loaded at an odd address: aligned each time.
+/// cloned, loaded at an odd address, and grown where it is: aligned each time.
 fn lists_stay_aligned<O: nearest::Offset>() {
   let mut r = nearest::Region::<Bytes<O>>::new(Bytes::new(
     [quad(1)],
@@ -337,6 +337,13 @@ fn lists_stay_aligned<O: nearest::Offset>() {
   aligned(&loaded, base(&loaded));
   let view = nearest::view::<Bytes<O>>(loaded.as_bytes().unwrap()).unwrap();
   aligned(view, base(view));
+  // An empty list that ends a loaded image: its first element goes right behind the header.
+  let empty = nearest::Region::<Near<[u64], O>>::new(());
+  let mut grown = nearest::Region::<Near<[u64], O>>::from_bytes(empty.as_bytes().unwrap()).unwrap();
+  grown.edit().push(7);
+  assert_eq!((&grown[..], grown.byte_len()), (&[7][..], empty.byte_len() + size_of::<u64>()));
+  let at = grown.as_ptr().addr() - (&raw const *grown).addr();
+  assert_eq!(at % align_of::<u64>().max(size_of::<O>()), 0);
 }
 
 #[test]

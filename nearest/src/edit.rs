@@ -891,7 +891,7 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e, E: Emit<T>> Extend<E> for Place<'e
     let (buf, mut list) = self.list();
     // SAFETY: `buf` is the edit's `me`, and `list` the list the handle points to. The pointer and
     // the length are written once every element is: until then they are those of the old list, whose
-    // elements stay where they are.
+    // elements stay where they are. Only the capacity is written before, once the block has it.
     unsafe {
       let mut sink = Sink::new(buf);
       list.reserve::<T, S>(&mut sink, items.size_hint().0, 0);

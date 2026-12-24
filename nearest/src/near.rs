@@ -42,11 +42,12 @@ use crate::{
 /// | `Near<[T], O>` | two `O`, which are its capacity and its length, then its elements | the elements to the alignment of `T` or the size of an `O`, the larger one, and the two `O` right before them |
 /// | `Near<str, O>` | an `O`, which is its length, then its text | the size of an `O` |
 ///
-/// A list has room for the elements that it is built from, and a loaded list is full. A `push` to a
-/// full list takes room for one more element if nothing stands after the list. Otherwise, it moves
-/// the list to new bytes, with room for twice as many elements and at least 4. What moves or is
-/// replaced leaves its bytes behind, so a region in an array, which does not grow, needs room for
-/// them too. [`Region::byte_len`](crate::Region::byte_len) counts all of them.
+/// A list has room for the elements that it is built from, or for as many as the `size_hint` of its
+/// iterator promises at least, if those are more. A loaded list is full. A `push` to a full list
+/// takes room for one more element if nothing stands after the list. Otherwise, it moves the list to
+/// new bytes, with room for twice as many elements and at least 4. What moves or is replaced leaves
+/// its bytes behind, so a region in an array, which does not grow, needs room for them too.
+/// [`Region::byte_len`](crate::Region::byte_len) counts all of them.
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
