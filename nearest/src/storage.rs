@@ -6,17 +6,36 @@ use core::{
 
 use crate::flat::ALIGN;
 
-/// The memory of a region: a run of bytes, which may grow.
+/// The memory of a region.
 ///
-/// [`Buf`] keeps them in a block of an allocator. An array or a borrowed slice of
-/// `MaybeUninit<Word>` keeps them where it is: in the region for an array, which moves its bytes
-/// with it, and in a buffer of your own for a slice, without a heap. A region holds a value whose
-/// pointers are relative to their own address, so its bytes may move with the storage between two
-/// uses of the region. Each length of an array is a type of its own, for which the code of a
-/// region is compiled again; a slice is one type for every length.
+/// [`Buf`], the default, is a block of an allocator, and grows. An array of `MaybeUninit<Word>`
+/// keeps the bytes in the region itself, so they move with it, and a slice of them is a buffer of
+/// your own. These two need no allocator, and do not grow: an edit that needs more bytes panics,
+/// and [`Region::from_bytes_in`](crate::Region::from_bytes_in) returns
+/// [`Error::Alloc`](crate::Error::Alloc).
 ///
-/// A region zeroes the bytes of its storage as it uses them, so they may hold anything,
-/// initialized or not.
+/// The bytes of a storage may hold anything, because a region zeroes them as it uses them. Each
+/// length of an array is a type of its own, for which the code of the region is compiled again. A
+/// slice is one type for every length.
+///
+/// The default feature `alloc` makes `Buf<Global>` the storage of a `Region<T>`, and gives it `new`
+/// and `from_bytes`. Without the feature a region names its storage, and nothing needs an allocator
+/// but a [`Buf`].
+///
+/// # Safety
+///
+/// [`bytes`](Self::bytes) only reads `*this`, which may come from a shared reference, and returns
+/// the bytes of the storage there: at most `isize::MAX` of them, byte 0 aligned to 8 if there are
+/// any, valid for reads, and for writes if `this` allows writes. They are this storage value's
+/// alone: no other value, a clone or a copy of it included, reaches them while it holds them, and
+/// nothing but a pointer from `bytes` reaches them. They keep their content, every byte of it,
+/// while the storage lives, also when it grows or moves. They keep their address until the storage
+/// grows or moves.
+///
+/// [`grow`](Self::grow) keeps the content of the bytes there were, whether it adds bytes or not,
+/// and also when it unwinds. A region reads from `bytes` how many there are once it returns.
+///
+/// # Examples
 ///
 /// ```
 /// use core::mem::MaybeUninit;
@@ -36,36 +55,28 @@ use crate::flat::ALIGN;
 /// let r = Region::new_in(Msg::new(2, "hey"), &mut bytes[..]);
 /// assert_eq!(&*r.body, "hey");
 /// ```
-///
-/// # Safety
-///
-/// [`bytes`](Self::bytes) only reads `*this`, which may come from a shared reference, and returns
-/// the bytes of the storage there: at most `isize::MAX` of them, byte 0 aligned to 8 if there are
-/// any, valid for reads, and for writes if `this` allows writes. They are this storage value's
-/// alone: no other value, a clone or a copy of it included, reaches them while it holds them, and
-/// nothing but a pointer from `bytes` reaches them. They keep their content, every byte of it,
-/// while the storage lives, also when it grows or moves. They keep their address until the storage
-/// grows or moves.
-///
-/// [`grow`](Self::grow) keeps the content of the bytes there were, whether it adds bytes or not,
-/// and also when it unwinds. A region reads from `bytes` how many there are once it returns.
 pub unsafe trait Storage {
-  /// The bytes of the storage at `this`.
+  /// Returns the bytes of the storage at `this`.
   ///
   /// # Safety
-  /// `this` points to a live storage.
+  ///
+  /// `this` must point to a live storage.
   unsafe fn bytes(this: *const Self) -> NonNull<[u8]>;
 
-  /// Makes at least `len` bytes, if the storage can. By default, a storage does not grow.
+  /// Makes the storage hold at least `len` bytes, if it can.
+  ///
+  /// By default it does nothing: the storage does not grow.
   fn grow(&mut self, _len: usize) {}
 }
 
-/// A [`Storage`] in a block of the allocator `A`, aligned to 8 bytes on every target: the
-/// storage of a region by default, `Buf<Global>`, in the global allocator.
+/// A [`Storage`] in a block of the allocator `A`.
 ///
-/// The block grows with [`Allocator::grow`], which may move it, and goes back to the allocator
-/// when the storage is dropped. A block that the allocator does not give leaves the storage as it
-/// was.
+/// `Buf<Global>`, in the global allocator, is the storage of a region that names none. The block is
+/// aligned to 8 bytes on every target. It grows with [`Allocator::grow`], which may move it, and
+/// goes back to the allocator when the storage is dropped. When the allocator does not give a
+/// block, the storage stays as it was.
+///
+/// # Examples
 ///
 /// ```
 /// use std::alloc::System;
@@ -99,7 +110,7 @@ const unsafe fn layout(size: usize) -> Layout {
 }
 
 impl<A: Allocator> Buf<A> {
-  /// A storage with no block yet, which `alloc` gives when the region needs it.
+  /// Makes a storage without a block, which `alloc` gives when a region needs it.
   #[must_use]
   pub const fn new(alloc: A) -> Self {
     Self { block: NonNull::slice_from_raw_parts(NonNull::dangling(), 0), alloc }
@@ -149,19 +160,20 @@ impl<A: Allocator> Drop for Buf<A> {
   }
 }
 
-/// A storage with no block yet, of a clone of the allocator: a clone of a region copies the bytes that
-/// it uses there.
+/// Makes a storage without a block, in a clone of the allocator.
+///
+/// A clone of a region copies the bytes that it uses there.
 impl<A: Allocator + Clone> Clone for Buf<A> {
   fn clone(&self) -> Self {
     Self::new(self.alloc.clone())
   }
 }
 
-/// Eight bytes, aligned to 8 on every target, without padding: the element of an array or a
-/// slice that holds the bytes of a region, `[MaybeUninit<Word>; N]` or `&mut [MaybeUninit<Word>]`.
+/// Eight bytes aligned to 8: the element of a [`Storage`] that is an array or a slice.
 ///
-/// A move or a copy of a `MaybeUninit<U>` keeps the bytes of `U` that are not padding, and only
-/// those, so the element has none: every byte of the region moves with an array.
+/// Such a storage is a `[MaybeUninit<Word>; N]` or a `&mut [MaybeUninit<Word>]`. Moving a
+/// `MaybeUninit<U>` keeps the bytes of `U` except its padding, so a `Word` has none, on any target:
+/// every byte of a region moves with its array.
 #[repr(C, align(8))]
 #[derive(Clone, Copy)]
 pub struct Word {

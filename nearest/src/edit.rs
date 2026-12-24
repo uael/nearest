@@ -16,8 +16,8 @@ use crate::{
 
 /// The handle of a place that holds plain data, a list, a string or an optional pointer.
 ///
-/// It is what [`Edit<'e, T>`](crate::Edit) is for them, during the edit `'e` of a region of the
-/// storage `S`. The handle of a `#[flat]` type is generated with the type.
+/// It is the [`Edit<'e, T>`](crate::Edit) of these, during the edit `'e` of a region of the storage
+/// `S`. `#[flat]` generates the handle of its own types.
 ///
 /// Every place has [`set`](Self::set), [`replace`](Self::replace), [`update`](Self::update) and
 /// [`pin`](Self::pin). What it reads as, and its other methods, depend on what it holds:
@@ -31,9 +31,11 @@ use crate::{
 ///
 /// # Panics
 ///
-/// An edit that needs more bytes than the region can have panics, and leaves the value as it was:
-/// past what the pointers of the root reach, or past what a storage of a fixed size holds. A value
-/// that leaves its place needs bytes of its own, so `replace`, `update` and `remove` need more too.
+/// An edit panics, and leaves the value as it was, when it needs more bytes than the pointers of
+/// the root reach (see [`Offset`](crate::Offset#width)), or than the storage gives. A value that
+/// leaves its place needs bytes of its own, so `replace`, `update` and `remove` can panic too.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -147,12 +149,16 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
     unsafe { this.reach() }
   }
 
-  /// The value, pinned: a view in which several places can be borrowed at once, to read them and
-  /// to write plain data. Nothing can be pushed, built or moved through it.
+  /// Returns the value pinned: a view in which several places are borrowed at once.
   ///
-  /// [`Near::iter_pin_mut`] goes to the elements of a list, `Option::as_pin_mut` and
-  /// [`Near::as_pin_mut`] to a pointee, and `project`, which `#[flat]` generates, to the fields of
-  /// a type.
+  /// It reads them, and writes plain data. Nothing can be pushed, built or moved through it, so the
+  /// buffer does not grow meanwhile.
+  ///
+  /// From a pinned value, `project`, which `#[flat]` generates, returns the fields of a type,
+  /// [`Near::as_pin_mut`] the pointee of a pointer, [`Near::iter_pin_mut`] the elements of a list,
+  /// and `Option::as_pin_mut` what an optional pointer holds.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -175,6 +181,8 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
   }
 
   /// Writes `value` over the value, like `*place = value`.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -224,6 +232,8 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
 
   /// Writes `value` over the value and returns the old one, like `mem::replace`.
   ///
+  /// # Examples
+  ///
   /// ```
   /// use nearest::{Near, Region, flat};
   ///
@@ -242,19 +252,10 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
     Old { buf, at, _e: PhantomData }
   }
 
-  /// Writes over the value what `f` builds from the old one, which moves into it.
+  /// Replaces the value by what `f` builds from the old one.
   ///
-  /// ```
-  /// use nearest::{Near, Region, flat};
-  ///
-  /// #[flat]
-  /// struct Tree { id: u32, kids: Near<[Tree]> }
-  ///
-  /// let mut r = Region::new(Tree::new(0, [Tree::new(1, ()), Tree::new(2, ())]));
-  /// // The children go under a new child, without a copy.
-  /// r.edit().kids().update(|old| [Tree::new(9, old)]);
-  /// assert_eq!((r.kids.len(), r.kids[0].id, r.kids[0].kids.len()), (1, 9, 2));
-  /// ```
+  /// The old value moves into the new one, without a placeholder in between, which
+  /// [`replace`](Self::replace) needs. If `f` panics, the old value is back in its place.
   ///
   /// # Compile-time errors
   ///
@@ -298,6 +299,20 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
   /// e.set(Expr::Lit(3));
   /// drop(stash);
   /// ```
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use nearest::{Near, Region, flat};
+  ///
+  /// #[flat]
+  /// struct Tree { id: u32, kids: Near<[Tree]> }
+  ///
+  /// let mut r = Region::new(Tree::new(0, [Tree::new(1, ()), Tree::new(2, ())]));
+  /// // The children go under a new child, without a copy.
+  /// r.edit().kids().update(|old| [Tree::new(9, old)]);
+  /// assert_eq!((r.kids.len(), r.kids[0].id, r.kids[0].kids.len()), (1, 9, 2));
+  /// ```
   // The `Old` lives as long as the borrow of this handle: kept past the call, it freezes every
   // handle of the region, so it can only move into what `f` returns, and anywhere else it is a
   // copy.
@@ -339,11 +354,13 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
   }
 }
 
-/// What every handle does, whatever the type of its place: the trait of
-/// [`Edit<'e, T>`](crate::Edit) and of what the getters of a handle give, so that code generic over
-/// the stored type writes through a handle.
+/// What every handle does, for code that is generic over the stored type.
 ///
-/// Every handle has these three as its own methods too, so only such code needs the trait.
+/// [`Edit<'e, T>`](crate::Edit) implements it, and so does what the methods of a handle return for
+/// the places in it. Every handle also has these three methods as its own, so other code does not
+/// need the trait.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Edit, Emit, Flat, Handle, Near, Region, flat};
@@ -385,8 +402,7 @@ pub trait Handle<
     Self::place(self).replace(value)
   }
 
-  /// Writes over the value what `f` builds from the old one, which moves into it: see
-  /// [`Place::update`].
+  /// Replaces the value by what `f` builds from the old one, as [`Place::update`] does.
   fn update<'a, E: Emit<T>>(&'a mut self, f: impl FnOnce(Old<'a, T, S>) -> E)
   where
     'e: 'a,
@@ -407,7 +423,7 @@ impl<'e, T: Flat, S: Storage + 'e, H: ?Sized + Handle<'e, T, S>> Handle<'e, T, S
   }
 }
 
-/// Plain data.
+/// Plain data and optional pointers read as they are.
 impl<'e, T: AsSelf, S: Storage + 'e> Deref for Place<'e, T, S> {
   type Target = T;
   fn deref(&self) -> &T {
@@ -421,11 +437,14 @@ impl<'e, T: AsSelf + Copy, S: Storage + 'e> DerefMut for Place<'e, T, S> {
   }
 }
 
-/// A place of plain data, given by value by the getters of handles: `*` is the value.
+/// The handle of plain data, which reads and writes as the value does.
 ///
-/// So a field reads and writes with one star, as a `&mut` would (`*e.count() += 1`), and it is a
-/// handle too (`set`, `replace`, `update`). Bound by a pattern, it is mutable if the binding is
-/// (`Some(mut n) => *n += 1`), as any value.
+/// The methods of a handle return it by value for a place of plain data, so that one star reaches
+/// the value, as in `*e.count() += 1`. Bound by a pattern, it is mutable if the binding is, as in
+/// `Some(mut n) => *n += 1`. It has `set`, `replace` and `update` like every handle, and
+/// [`edit`](Self::edit) returns its [`Place`].
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -463,12 +482,12 @@ impl<'a, 'e, T: Flat + Copy, S: Storage + 'e> Plain<'a, 'e, T, S> {
     self.0.replace(value)
   }
 
-  /// Writes over the value what `f` builds from the old one.
+  /// Replaces the value by what `f` builds from the old one, as [`Place::update`] does.
   pub fn update<'b, E: Emit<T>>(&'b mut self, f: impl FnOnce(Old<'b, T, S>) -> E) {
     self.0.update(f);
   }
 
-  /// The handle of the place, `&mut Edit<'e, T, S>`, as other places are given.
+  /// Returns the handle as a `&mut Edit<'e, T, S>`, the form of the handles of other values.
   #[must_use]
   pub const fn edit(self) -> &'a mut Place<'e, T, S> {
     self.0
@@ -494,14 +513,17 @@ impl<'e, T: Flat + Copy, S: Storage + 'e> DerefMut for Plain<'_, 'e, T, S> {
   }
 }
 
-/// A value that left its place, during the edit `'e`: returned by `replace`,
-/// by `remove` on a list and by `take` on an optional pointer.
+/// A value that left its place, during the edit `'e`.
 ///
-/// It can only be written somewhere: into a place of the same region it moves there in O(1),
-/// whatever the size of what it points to; anywhere else (another region, `Region::new`) it is
-/// copied. It is neither `Copy` nor `Clone`, and it keeps the region borrowed while it lives.
-/// Dropped, it is garbage until the region is compacted. Like handles, it stays on the thread
-/// of its edit.
+/// `replace`, `remove` of a list and `take` of an optional pointer return it, and `update` gives it
+/// to its closure. It can only be written somewhere, once at most. In the region that it left, it
+/// moves there at the same cost whatever it points to. In another region, such as one that
+/// [`Region::new`](crate::Region::new) builds, it is copied. If it is dropped, its bytes stay in
+/// the region until you compact it.
+///
+/// It keeps the region borrowed, and stays on the thread of the edit, like the handles.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -547,8 +569,10 @@ unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
   }
 }
 
-/// A list. A full one moves to a new block of twice the capacity when an element is added; the
-/// other operations move elements inside its block.
+/// The operations of a list.
+///
+/// A new element moves a full list to a new block with twice the room. The other operations move
+/// elements within the block.
 impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
   /// The buffer, and the list as it is now.
   fn list(&self) -> (*mut Bump<S>, List<O>) {
@@ -583,7 +607,9 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
     unsafe { Sink::new(buf).write_len::<O>(list.head, len) }
   }
 
-  /// Appends `value`; returns the handle of the new element.
+  /// Appends `value` and returns the handle of the new element.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -607,11 +633,15 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
     }
   }
 
-  /// Inserts `value` at `index`, moving the later elements up; returns the handle of the new
-  /// element.
+  /// Inserts `value` at `index` and returns the handle of the new element.
+  ///
+  /// The later elements move up.
   ///
   /// # Panics
+  ///
   /// If `index > len`.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -637,10 +667,15 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
     }
   }
 
-  /// Removes the element at `index` and returns it, moving the later elements down.
+  /// Removes the element at `index` and returns it.
+  ///
+  /// The later elements move down.
   ///
   /// # Panics
+  ///
   /// If `index >= len`, or if the region cannot grow by one element, which holds the one returned.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -671,7 +706,10 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
   /// Swaps the elements at `a` and `b`.
   ///
   /// # Panics
+  ///
   /// If `a` or `b` is out of bounds.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -693,7 +731,9 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
     }
   }
 
-  /// Shortens the list to `len` elements; does nothing if it is not longer.
+  /// Shortens the list to `len` elements, and does nothing if it has no more than that.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -713,8 +753,11 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
     }
   }
 
-  /// Keeps the elements for which `f` returns `true`, in order. If `f` panics, the elements
-  /// it has not visited are kept too.
+  /// Keeps the elements for which `f` returns `true`, in their order.
+  ///
+  /// If `f` panics, the elements that it has not seen are kept.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -764,10 +807,13 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
     }
   }
 
-  /// The handle of the element at `index`.
+  /// Returns the handle of the element at `index`.
   ///
   /// # Panics
+  ///
   /// If `index >= len`.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -790,8 +836,9 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
       .unwrap_or_else(|| panic!("index out of bounds: the len is {len} but the index is {index}"))
   }
 
-  /// The handle of the element at `index`, or `None` out of bounds: [`at`](Self::at) without
-  /// the panic.
+  /// Returns the handle of the element at `index`, or `None` if the list has none there.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -838,9 +885,11 @@ impl<'e, O: Offset, S: Storage + 'e> Deref for Place<'e, Near<str, O>, S> {
   }
 }
 
-/// An optional pointer.
+/// The operations of an optional pointer.
 impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
-  /// The handle of the pointee, if there is one.
+  /// Returns the handle of the pointee, or `None` if there is none.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -860,8 +909,9 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
     self.is_some().then(|| T::reference(unsafe { Self::field::<Near<T, O>>(self, 0) }))
   }
 
-  /// Points to a new pointee written from `value`, like [`Option::insert`]; returns its handle.
-  /// A previous pointee is no longer reachable.
+  /// Points to a new `T` written from `value` and returns its handle, like [`Option::insert`].
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -887,7 +937,9 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
     }
   }
 
-  /// Takes the pointee out, leaving `None`, like [`Option::take`].
+  /// Takes the pointee out and leaves `None`, like [`Option::take`].
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};

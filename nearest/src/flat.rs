@@ -419,20 +419,38 @@ unsafe fn read_len<O: Offset, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize
   unsafe { Bump::ptr(buf).add(at).cast::<O>().read_unaligned().to_isize().cast_unsigned() }
 }
 
-/// Types that may live in a region: plain data, [`Near`] pointers, and types made with
-/// [`#[flat]`](crate::flat). Implement it with `#[flat]`, not by hand.
+/// What a region can store: plain data, [`Near`] pointers, and [`#[flat]`](crate::flat) types.
 ///
-/// | Type | [`Edit`](Flat::Edit) |
+/// Implement it with `#[flat]`, and not by hand.
+///
+/// | Type | Its handle, [`Edit`](Flat::Edit) |
 /// |---|---|
-/// | `u8`..`u64`, `i8`..`i64`, `f32`, `f64`, `bool`, `char`, `NonZero` integers, `puns::num` | [`Place<'e, Self, S>`] |
-/// | `[T; N]`, `T: Flat + Copy` | [`Place<'e, Self, S>`] |
+/// | `u8` to `u64`, `i8` to `i64`, `f32`, `f64`, `bool`, `char`, `NonZero` integers, the numbers of [`puns::num`] | [`Place<'e, Self, S>`] |
+/// | `[T; N]` of a `T: Flat + Copy` | [`Place<'e, Self, S>`] |
 /// | `Near<[T], O>`, `Near<str, O>`, `Option<Near<T, O>>` | [`Place<'e, Self, S>`] |
-/// | `Near<T, O>` | `Edit<'e, T, S>`, the pointee's handle |
-/// | `#[flat]` types | generated |
+/// | `Near<T, O>` | that of the `T` |
+/// | a `#[flat]` type | generated |
 ///
-/// `S` is the [`Storage`] of the region. Every stored type is `'static`, is not aligned to more
-/// than 8 bytes, has a non-zero size and no drop glue; the last three are checked at compile time,
-/// and so is that no pointer leads to a type holding a narrower one (see [`Offset`]).
+/// A stored type is `'static`: it borrows nothing.
+///
+/// # Compile-time errors
+///
+/// Building, editing or loading a region does not compile for a type that
+///
+/// - is aligned to more than 8 bytes, has no bytes, or has something to drop, as a `String` has;
+/// - holds a pointer to a type with a narrower pointer (see [`Offset`](Offset#width)).
+///
+/// # Safety
+///
+/// `Self` has no drop glue and no pointers other than [`Near`]; its layout as a [`Pun`] type is its
+/// own, whose eager aims are the pointers of this crate. Whether a value is copied as bytes
+/// (`PLAIN`) is read from it. `store` writes every field of `self` at `at`, with a copy of what
+/// each pointer aims at, depth first in the order of the fields, each pointee at the next place
+/// aligned for it, which is the compact image that `puns` checks when loading; `shift` re-aims
+/// every pointer of the value at `at` and nothing else. `REACH` is at most the `REACH` of every
+/// field; `edit` returns the handle of a valid `Self` at `at`.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Flat, Near, flat};
@@ -445,34 +463,26 @@ unsafe fn read_len<O: Offset, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize
 /// assert_flat::<Near<[Point]>>();
 /// assert_flat::<Option<Near<Point>>>();
 /// ```
-///
-/// # Safety
-///
-/// `Self` has no drop glue and no pointers other than [`Near`]; its layout as a [`Pun`] type is
-/// its own, whose eager aims are the pointers of this crate. Whether a value is copied as bytes
-/// (`PLAIN`) is read from it. `store` writes every field of `self` at `at`, with a copy of what
-/// each pointer aims at, depth first in the order of the fields, each pointee at the next place
-/// aligned for it, which is the compact image that `puns` checks when loading; `shift` re-aims
-/// every pointer of the value at `at` and nothing else.
-/// `REACH` is at most the `REACH` of every field; `edit` returns the handle of a valid `Self` at
-/// `at`.
 pub unsafe trait Flat: Pun + Sized + 'static {
-  /// The handle of a place holding a `Self` in a region of the storage `S`, during the edit
-  /// `'e`: what [`Region::edit`](crate::Region::edit) and field methods return a `&mut` to. See
-  /// [`Edit`](crate::Edit).
+  /// The handle of a place that holds a `Self`: see [`Edit`](crate::Edit).
+  ///
+  /// It is for the edit `'e` of a region of the storage `S`.
   type Edit<'e, S: Storage + 'e>: ?Sized + Handle<'e, Self::Value, S> + 'e;
 
-  /// What a handle of a place of `Self` writes, and what a constructor takes for a field: `Self`,
-  /// but the `Value` of the pointee for `Near<T, O>`, whose handle is the pointee's.
+  /// What the handle of a `Self` writes, and what a constructor takes for a field of it.
+  ///
+  /// It is `Self`, except for a `Near<T, O>`, whose handle is that of the pointee: it is the
+  /// `Value` of the `T` there.
   type Value: Flat;
 
   /// The builder of a `Self` out of one of its `Value`, whose pointee a `Near<T, O>` allocates.
   #[doc(hidden)]
   fn wrap(value: impl Emit<Self::Value>) -> impl Emit<Self>;
 
-  /// What the getters of handles (field methods, `at`, `push`, `as_mut`, `Region::edit`, ..) give
-  /// for a place of `Self`: `&'a mut Edit<'e, Self>`, but for plain data a [`Plain`], whose `*`
-  /// is the value. Code generic over the stored type writes through it by [`Handle`].
+  /// What the methods of a handle return for a place of `Self` in it.
+  ///
+  /// It is a `&'a mut` to its [`Edit`](Self::Edit), except for plain data, whose handle is given as
+  /// a [`Plain`]. Generic code writes through it by [`Handle`].
   type Ref<'a, 'e: 'a, S: Storage + 'e>: Handle<'e, Self::Value, S>;
 
   /// The `Ref` of a handle.
@@ -853,18 +863,26 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
   }
 }
 
-/// Sources that can be written as a `T`: values, copies, moves and builders.
+/// What can be written as a `T`: a value, a copy, a value that moves, or a builder.
 ///
-/// | Target | Builders |
+/// | It writes | It is |
 /// |---|---|
-/// | any `T` | `T` by value, `&T` (a deep copy, from any region), [`Old<'_, T>`](crate::Old) (a move) |
+/// | any `T` | a `T`, a `&T` of any region, which is copied with what it points to, or an [`Old<'_, T>`](crate::Old), which moves |
 /// | `Near<T, O>`, `Option<Near<T, O>>` | [`Near::new(e)`](Near::new) |
-/// | `Near<[T], O>` | `[e; N]`, tuples up to 12 and `()`, `&[T]`, [`Near::from_iter(iter)`](Near::from_iter) |
-/// | `Near<str, O>` | `&str` |
-/// | `#[flat]` types | the generated constructors |
+/// | `Near<[T], O>` | an array, a tuple of up to 12 elements, `()`, a `&[T]`, or [`Near::from_iter(iter)`](Near::from_iter) |
+/// | `Near<str, O>` | a `&str` |
+/// | a `#[flat]` type | what its constructors return, or an `XInit { .. }` |
 ///
-/// Constructor parameters for fields of type `Near<X>` take a builder of `X` and allocate the
-/// pointee themselves.
+/// The elements of an array, of a tuple and of an iterator are themselves anything that can be
+/// written as a `T`. Those of a tuple can be of different types.
+///
+/// # Safety
+///
+/// `emit` writes a valid `T` at `at`, allocating whatever it points to. `plain`, where it returns
+/// `Some(v)`, returns a valid `T` whose bytes are all initialized and hold no pointer, written as
+/// `emit` would write it: a list of `T: PLAIN` copies those bytes in place of calling `emit`.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -877,12 +895,6 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 /// assert_eq!(b.parent.as_ref().map(|p| &*p.title), Some("a"));
 /// assert_eq!(b.tags[..], [1, 2]);
 /// ```
-///
-/// # Safety
-///
-/// `emit` writes a valid `T` at `at`, allocating whatever it points to. `plain`, where it returns
-/// `Some(v)`, returns a valid `T` whose bytes are all initialized and hold no pointer, written as
-/// `emit` would write it: a list of `T: PLAIN` copies those bytes in place of calling `emit`.
 pub unsafe trait Emit<T: Flat> {
   /// Writes `self` as a `T` at `at`.
   ///

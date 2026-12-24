@@ -21,14 +21,17 @@ use crate::{
   flat::{New, Seq},
 };
 
-/// A pointer to a `T` in the same [`Region`](crate::Region), stored as the distance from its
-/// own address in an [`Offset`] `O`: 4 bytes (`i32`) unless `O` says otherwise. It
-/// dereferences like a `Box`.
+/// A pointer to a `T` in the same [`Region`](crate::Region).
 ///
-/// A `Near` has no constructor and is neither `Clone`, `Copy` nor `Unpin`: it exists only
-/// inside a region, as a field of a value there, and a pinned value keeps its pointers.
-/// `Near<[T]>` and `Near<str>` point at a length, an `O`, followed by the elements.
-/// `Option<Near<T>>` is the size of a `Near<T>`.
+/// It holds the distance from its own address to its pointee, as an [`Offset`] `O` of 4 bytes by
+/// default, and dereferences like a `Box`. A `Near<[T]>` is a list and a `Near<str>` a string, with
+/// the length stored before the contents. An `Option<Near<T>>` is the size of a `Near<T>`.
+///
+/// A `Near` exists only in a region, where a builder writes it (see [`Emit`](crate::Emit)): it has
+/// no constructor, and is neither `Clone` nor `Copy`. It is not `Unpin` either, so a pinned value
+/// keeps its pointers.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -56,18 +59,20 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
   _pin: PhantomPinned,
 }
 
-/// The integer in which a [`Near`] keeps its distance: `i32`, the default, or `i16` or `i64`,
-/// or a type of yours.
+/// The integer in which a [`Near`] keeps its distance.
 ///
-/// | `O` | `Near` | A region holds at most |
+/// # Width
+///
+/// | `O` | A `Near<T, O>` takes | A region holds at most |
 /// |---|---|---|
 /// | `i16` | 2 bytes | 32 KiB |
-/// | `i32` | 4 bytes | 2 GiB |
-/// | `i64` | 8 bytes | what the address space holds (`isize::MAX` bytes) |
+/// | `i32`, the default | 4 bytes | 2 GiB |
+/// | `i64` | 8 bytes | `isize::MAX` bytes |
 ///
-/// List and string lengths are `O`s too. The pointers of the root of a region bound it, so
-/// pointers may only get wider going down: a `Near<T, O>` to a `T` that holds a narrower
-/// pointer does not build. Types can take the width as a parameter.
+/// A list and a string store their length as an `O` too. The pointers that the root of a region
+/// holds bound the region: an edit that needs more bytes than they reach panics, and longer bytes
+/// do not load. So pointers can only get wider on the way down, and a `Near<T, O>` to a `T` that
+/// holds a narrower pointer does not compile. A type can take the width as a parameter:
 ///
 /// ```
 /// use nearest::{Near, Offset, Region, flat};
@@ -81,14 +86,19 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 /// assert_eq!((small.kids[0].id, big.kids[0].id), (2, 2));
 /// assert_eq!((size_of::<Tree<i16>>(), size_of::<Tree<i64>>()), (8, 16));
 /// ```
-/// # Implementing it
 ///
-/// `i16`, `i32` and `i64` hold native-endian integers, so the bytes of a region are read back
-/// on targets of the same byte order. The signed integers of a fixed byte order of
-/// [`puns::num`] (`i16le`, `i32le`, `i64le`, `i16be`, `i32be`, `i64be`) are offsets too: with
-/// one of them as the `O` of every pointer, and the numbers of [`puns::num`] as fields, the bytes
-/// of a region are the same on every machine. They are byte arrays, so a `Near<T, i32le>` has no
-/// alignment of its own either.
+/// # Byte order
+///
+/// `i16`, `i32` and `i64` have the byte order of the machine, like the numbers of Rust, so the
+/// bytes of a region of them load as the same value only on a machine of the same byte order. For
+/// bytes that go to another machine, in a file or over a network, use the integers of
+/// [`puns::num`]: `i16le`, `i32le`, `i64le`, `i16be`, `i32be` or `i64be` as the `O` of every
+/// pointer, and its numbers, such as `u32le` or `f64be`, as fields. The bytes of the region are
+/// then the same on every machine.
+///
+/// Where their byte order is the machine's, they read with the same instructions as the native ones
+/// on x86-64, and elsewhere with a byte swap. They are arrays of bytes, aligned to 1, so a type
+/// that holds them can be smaller.
 ///
 /// ```
 /// use nearest::{
@@ -106,12 +116,12 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 /// assert!(bytes.windows(6).any(|w| w == [2, 0, 0, 0, b'a', b'b']));
 /// ```
 ///
-/// An `Offset` of yours is an integer in two's complement, as its layout as a [`Pun`] type says
-/// (`#[flat]` derives it): a struct around one of the offsets above, here with a smaller
-/// [`LIMIT`](Offset::LIMIT). Its [`NonZero`](Offset::NonZero) is the same integer without zero,
-/// as its layout says too, which `puns` checks the offset of a `Near` as. An offset of a fixed byte
-/// order is one around an offset of [`puns::num`], with a `NonZero` around its
-/// [`puns::num::NonZero`], as the second example shows.
+/// # Implementing it
+///
+/// An `Offset` of yours is a struct around one of the offsets above, here with a smaller
+/// [`LIMIT`](Offset::LIMIT). It is an integer in two's complement, as its layout as a [`Pun`] type
+/// says, which `#[flat]` derives. Its [`NonZero`](Offset::NonZero) is the same integer without
+/// zero.
 ///
 /// ```
 /// use std::num::NonZero;
@@ -154,8 +164,8 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 /// assert!(bytes.windows(6).any(|w| w[..4] == 2i32.to_ne_bytes() && w[4..] == *b"ab"));
 /// ```
 ///
-/// The same, little-endian on every target: around an `i32le`, whose `NonZero` is the one of
-/// `puns::num`.
+/// An offset of a fixed byte order is a struct around one of [`puns::num`], and its `NonZero` one
+/// around the [`puns::num::NonZero`] of it:
 ///
 /// ```
 /// use nearest::{
@@ -207,14 +217,15 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 /// A region holds only the `O`s that `from_isize` makes: an `O` is valid in a region when
 /// `from_isize(o.to_isize())` has the very bytes of `o`. The loaders refuse any other, for every
 /// `Offset`: one whose integer does not fit `isize` (an `i64` of 2^32 + 8 on a 32-bit target, an
-/// `i32` of 2^16 on a 16-bit one), which `to_isize` truncates, or one past [`LIMIT`](Offset::LIMIT).
+/// `i32` of 2^16 on a 16-bit one), which `to_isize` truncates, or one past
+/// [`LIMIT`](Offset::LIMIT).
 ///
 /// # Safety
 ///
 /// A region reads and writes the distances and lengths of an `O` only through `from_isize` and
 /// `to_isize`, and reads stored ones as values of `Self` and [`NonZero`](Offset::NonZero) made of
-/// bytes it checked (see Valid offsets) or wrote; its loaders, which are `puns`, read them as their
-/// layouts as [`Pun`] types say. It trusts that:
+/// bytes it checked (see [Valid offsets](#valid-offsets)) or wrote. Its loaders, which are `puns`,
+/// read them as their layouts as [`Pun`] types say. It trusts that:
 ///
 /// - **Two's complement.** The bytes of every `Self` are a signed integer in two's complement,
 ///   `size_of::<Self>()` bytes, which the layout of `Self` is: a scalar whose `Spec` says its byte
@@ -225,9 +236,9 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 /// - **Round trip.** `from_isize(n)` is the `Self` whose integer is `n`, for every `n: isize` from
 ///   `-LIMIT` to `LIMIT`; so `from_isize(0)` is all zero bytes.
 /// - **`NonZero`** is `Self` without zero: its valid values are the bit patterns of `Self` other
-///   than all zero bytes, its layout is the integer of `Self` without zero (the same byte order
-///   and sign), it has the size and the alignment of `Self`, and `Option<Self::NonZero>` has the
-///   size of `Self` with `None` all zero bytes (as for a `#[repr(transparent)]` wrapper of a
+///   than all zero bytes, its layout is the integer of `Self` without zero (the same byte order and
+///   sign), it has the size and the alignment of `Self`, and `Option<Self::NonZero>` has the size
+///   of `Self` with `None` all zero bytes (as for a `#[repr(transparent)]` wrapper of a
 ///   [`core::num::NonZero`]).
 /// - **Plain functions.** `from_isize` and `to_isize` depend only on their argument, never panic
 ///   (`from_isize` is only called within `LIMIT`), and do nothing else.
@@ -236,15 +247,18 @@ pub struct Near<T: ?Sized, O: Offset = i32> {
 /// bytes, `NonZero` and `Option<NonZero>` have its size, `NonZero` has its alignment, and
 /// [`LIMIT`](Offset::LIMIT) is a multiple of 8 that the integers of `Self` reach.
 pub unsafe trait Offset: Flat + Copy + fmt::Debug + Eq + Ord + Hash {
-  /// The stored form: a `Self` that is not zero, whose layout as a [`Pun`] type is what `puns`
-  /// checks and reads of the offset of a `Near`.
+  /// A `Self` that is not zero, which is what a `Near` holds.
+  ///
+  /// Its layout as a [`Pun`] type says how `puns` checks and reads the offset of a `Near`.
   type NonZero: Copy + Pun + Send + Sync + UnwindSafe + RefUnwindSafe;
-  /// The largest region whose distances and lengths fit, a multiple of 8, whatever the target.
-  /// By default, the largest multiple of 8 that a signed integer of the size of `Self` holds.
+  /// The size of the largest region whose distances and lengths fit, a multiple of 8.
+  ///
+  /// It is the same on every target. By default, it is the largest multiple of 8 that a signed
+  /// integer of the size of `Self` holds.
   const LIMIT: u64 = (1 << (8 * size_of::<Self>() - 1)) - 8;
-  /// The `Self` of `n`, which is within `LIMIT` of 0.
+  /// Returns the `Self` whose integer is `n`, which is within `LIMIT` of 0.
   fn from_isize(n: isize) -> Self;
-  /// The integer of `self`.
+  /// Returns the integer of `self`.
   fn to_isize(self) -> isize;
 }
 
@@ -330,11 +344,12 @@ fixed! {
 }
 
 impl<T: Flat, O: Offset> Near<T, O> {
-  /// Builder of a pointer to a new `T` written from `value`; also accepted where an
-  /// `Option<Near<T>>` is expected.
+  /// Returns the builder of a pointer to a new `T`, which is written from `value`.
   ///
-  /// Constructor parameters for fields of type `Near<X>` already take a builder of `X`; this
-  /// is for the other places: optional pointers, lists of pointers, and helper functions.
+  /// It is for an optional pointer, for the elements of a list of pointers, and for a function that
+  /// returns a builder. A constructor takes the builder of a `T` itself for a field `Near<T>`.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -349,7 +364,12 @@ impl<T: Flat, O: Offset> Near<T, O> {
     New(value)
   }
 
-  /// The pointee, pinned: the way down in a pinned view (see `pin` on handles).
+  /// Returns the pointee of a pinned pointer, pinned.
+  ///
+  /// [`Place::pin`](crate::Place::pin) pins the value of a place, and says what a pinned value
+  /// allows.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use core::pin::Pin;
@@ -381,7 +401,12 @@ impl<T: Flat, O: Offset> Near<T, O> {
 }
 
 impl<T: Flat, O: Offset> Near<[T], O> {
-  /// Builder of a list of the items of an iterator.
+  /// Returns the builder of a list of the items of an iterator.
+  ///
+  /// The list has room for as many items as the lower bound of the iterator's `size_hint` says, and
+  /// grows if there are more.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -396,7 +421,12 @@ impl<T: Flat, O: Offset> Near<[T], O> {
     Seq(items)
   }
 
-  /// The elements, pinned, all at once.
+  /// Returns an iterator over the elements of a pinned list, all pinned at once.
+  ///
+  /// [`Place::pin`](crate::Place::pin) pins the value of a place, and says what a pinned value
+  /// allows.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -441,8 +471,7 @@ impl<T: ?Sized + Pointee<O> + Pun, O: Offset> Near<T, O> {
   }
 }
 
-/// The pointee: a `T`, a slice or a `str`, read by `puns` (`aim`). It needs only what that read
-/// needs: that a `Near<T, O>` is a [`Pun`] type, which a `T: Pun` is enough for.
+/// The pointee: a `T`, a slice or a `str`.
 impl<T: ?Sized + Pointee<O> + Pun, O: Offset> Deref for Near<T, O> {
   type Target = T;
   #[inline]
@@ -451,7 +480,9 @@ impl<T: ?Sized + Pointee<O> + Pun, O: Offset> Deref for Near<T, O> {
   }
 }
 
-/// The elements.
+/// Iterates over the elements.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -481,7 +512,9 @@ where
   }
 }
 
-/// Shows the pointee, as the pointee does: a string or a number.
+/// Shows the pointee.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Near, Region, flat};

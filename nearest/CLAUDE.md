@@ -1,9 +1,10 @@
 # nearest — specification
 
 This file is the specification of the crate: code, tests and documentation follow it. Commands,
-toolchain, releases and style are in the root `CLAUDE.md`. The examples are the crate docs
-(`src/lib.rs`, also in `README.md`), tested as doc tests, and `examples/` (`expr`, `passes`,
-`ir`).
+toolchain, releases and style are in the root `CLAUDE.md`. The user's documentation is the root
+`README.md`, which is the crate page too, and the docs of each item: a fact stands on the item that
+it belongs to, and the README links to it. Their examples are doc tests. Longer ones are in
+`examples/` (`expr`, `passes`, `ir`).
 
 ## Idea
 
@@ -185,12 +186,12 @@ for every offset of the tests, on every Miri target.
 **Native and fixed byte orders.** The default offset is `i32`, native-endian, like `i16`, `i64`
 and the numbers of Rust: a region of them is the bytes of the machine that wrote it, and loads as
 the same value only on a machine of the same byte order. Bytes that cross machines (files, the
-network) use the offsets and the numbers of `puns::num`, of a fixed byte order; the crate docs and
-the README say so where widths are explained. They read with the same instructions where the
-order is the machine's (`eval` of a tree: 25 instructions with `i32` and with `i32le` on x86-64)
-and with a byte swap elsewhere; they are aligned to 1, so the layout of a type that holds them
-may be tighter (`Expr::Add`'s pointers at 1 and 5, not 4 and 8). The default stays native: a
-fixed order is a choice of the type, made where its bytes leave the machine.
+network) use the offsets and the numbers of `puns::num`, of a fixed byte order; the docs of `Offset`
+say so. They read with the same instructions where the order is the machine's (`eval` of a tree: 25
+instructions with `i32` and with `i32le` on x86-64) and with a byte swap elsewhere; they are aligned
+to 1, so the layout of a type that holds them may be tighter (`Expr::Add`'s pointers at 1 and 5, not
+4 and 8). The default stays native: a fixed order is a choice of the type, made where its bytes
+leave the machine.
 
 **Valid offsets.** A region holds only the `O`s that `from_isize` makes: `o` is valid when
 `from_isize(o.to_isize())` has the very bytes of `o` (and `|o.to_isize()| <= LIMIT`). By the
@@ -850,7 +851,8 @@ loaders of 0.8.1 accepted, whose results were those of 0.7.
 
 Files of `src/`:
 
-- `lib.rs`: crate docs, exports, `Edit<'e, T, S>`, `__private`.
+- `lib.rs`: the crate page (the README, whose links it leads to the items of the build), exports,
+  `Edit<'e, T, S>`, `__private`.
 - `storage.rs`: `Storage`, `Buf` (`layout`, `Drop`, `Clone`), `Word`, the impls for arrays and
   slices of it.
 - `flat.rs`: `ALIGN` (see [Layout](#layout)), `limit`, `aligned`, `fits`, `fits_behind`, `byte_tag`,

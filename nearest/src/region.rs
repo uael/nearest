@@ -11,18 +11,47 @@ use crate::{
   flat::{Bump, Sink, fits, limit},
 };
 
-/// One buffer holding a `T` at byte 0 and everything it points to.
+/// A value and everything it points to, in one buffer.
 ///
-/// Reading is plain `&T` through [`Deref`]; [`Clone`] is one `memcpy`; [`edit`](Self::edit)
-/// changes it in place; [`as_bytes`](Self::as_bytes) and [`from_bytes`](Self::from_bytes) save
-/// and load it.
+/// It dereferences to the `T`, which is at byte 0. [`edit`](Self::edit) changes it in place,
+/// `clone` copies it with one `memcpy`, and [`as_bytes`](Self::as_bytes) and
+/// [`from_bytes`](Self::from_bytes) save and load it.
 ///
-/// The bytes are those of the [`Storage`] `S`, aligned to 8 bytes on every target: by default,
-/// with `alloc`, a block of the global allocator, [`Buf<Global>`](crate::Buf); an array or a
-/// slice of yours holds them without a heap. They grow as needed, up to the limit of `T` (2 GiB
-/// with the default pointers; see [`Offset`](crate::Offset)), and a growth that the storage
-/// refuses panics. A region in another storage is built with [`new_in`](Self::new_in) or loaded
-/// with [`from_bytes_in`](Self::from_bytes_in); everything else is the same for all.
+/// The bytes are those of the [`Storage`] `S`, by default a block of the global allocator, which
+/// grows as the region needs. [`new_in`](Self::new_in) and [`from_bytes_in`](Self::from_bytes_in)
+/// make a region in another storage, and everything else is the same there. A region holds at most
+/// what the pointers of its root reach, 2 GiB by default (see [`Offset`](crate::Offset#width)).
+///
+/// # The `serde` feature
+///
+/// With the feature `serde`, which turns on `alloc`, a region is `Serialize` and `Deserialize`, as
+/// its bytes. It writes those of [`as_bytes`](Self::as_bytes) if they load back, or else those of a
+/// copy, and gives an error if these do not load either. Reading checks the bytes as
+/// [`from_bytes_in`](Self::from_bytes_in) does, in any storage with a `Default`, and an [`Error`]
+/// becomes the error of the format. A format without bytes, such as JSON, gets a sequence of
+/// numbers.
+///
+/// The bytes have the layout of the target, and its byte order unless the types fix one (see
+/// [`Offset`](crate::Offset#byte-order)).
+///
+/// ```
+/// # #[cfg(feature = "serde")] {
+/// use nearest::{Near, Region, flat};
+///
+/// #[flat]
+/// #[derive(Debug, PartialEq)]
+/// struct Msg { id: u32, body: Near<str> }
+///
+/// let r = Region::new(Msg::new(1, "hi"));
+/// let json = serde_json::to_string(&r).unwrap();
+/// let back: Region<Msg> = serde_json::from_str(&json).unwrap();
+/// assert_eq!(back, r);
+/// // Bytes that are not a `Msg` are an error of the format.
+/// assert!(serde_json::from_str::<Region<Msg>>("[1, 2, 3]").is_err());
+/// # }
+/// ```
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -47,8 +76,18 @@ pub struct Region<
 
 #[cfg(feature = "alloc")]
 impl<T: Flat> Region<T> {
-  /// A new region holding `value`, on the heap: a value, a copy (`&T`, from any region), an
-  /// `Old` or a builder.
+  /// Builds a region that holds `value`, on the heap.
+  ///
+  /// `value` is anything that can be written as a `T` (see [`Emit`](crate::Emit)), such as a value,
+  /// or what a constructor of a `#[flat]` type returns. A `&T` is copied with everything it points
+  /// to, and nothing else, so `Region::new(&*region)` compacts a region.
+  ///
+  /// # Panics
+  ///
+  /// If the value needs more bytes than the pointers of a `T` reach (see
+  /// [`Offset`](crate::Offset#width)), or than the allocator gives.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -66,8 +105,15 @@ impl<T: Flat> Region<T> {
     Self::new_in(value, Buf::new(Global))
   }
 
-  /// The region whose image is `bytes`, on the heap: [`from_bytes_in`](Self::from_bytes_in)
-  /// with the global allocator.
+  /// Loads a region from the bytes of one, on the heap.
+  ///
+  /// This is [`from_bytes_in`](Self::from_bytes_in) with the global allocator.
+  ///
+  /// # Errors
+  ///
+  /// As for [`from_bytes_in`](Self::from_bytes_in).
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -82,17 +128,22 @@ impl<T: Flat> Region<T> {
   /// assert!(Region::<Msg>::from_bytes(&bytes[..bytes.len() - 1]).is_err());
   /// # Ok::<(), nearest::Error>(())
   /// ```
-  ///
-  /// # Errors
-  /// As for [`from_bytes_in`](Self::from_bytes_in).
   pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
     Self::from_bytes_in(bytes, Buf::new(Global))
   }
 }
 
 impl<T: Flat, S: Storage> Region<T, S> {
-  /// A new region holding `value`, in `storage`: [`new`](Region::new) for any storage. The
-  /// region zeroes the bytes of the storage as it uses them.
+  /// Builds a region that holds `value`, in `storage`.
+  ///
+  /// This is [`new`](Region::new) for any [`Storage`]. The region zeroes the bytes of the storage
+  /// as it uses them, whatever they held.
+  ///
+  /// # Panics
+  ///
+  /// If the value needs more bytes than the pointers of a `T` reach, or than the storage gives.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use core::mem::MaybeUninit;
@@ -107,9 +158,6 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// r.edit().body().set("hello");
   /// assert_eq!(&*r.body, "hello");
   /// ```
-  ///
-  /// # Panics
-  /// If the storage does not give the bytes.
   pub fn new_in(value: impl Emit<T>, storage: S) -> Self {
     fits::<T>();
     let mut r = Self { bump: Bump::new(storage, limit::<T>()), _t: PhantomData };
@@ -121,11 +169,12 @@ impl<T: Flat, S: Storage> Region<T, S> {
     r
   }
 
-  /// The handle of the root, for edits in place. `'e`, the borrow of the region, is the edit:
-  /// handles and moved values ([`Old`](crate::Old)) of the edit live at most that long.
+  /// Returns the handle of the root, to change the region in place.
   ///
-  /// Every field has a method of the same name that returns its handle; plain data comes as a
-  /// [`Plain`](crate::Plain), which reads and writes as a `&mut` does.
+  /// [`Edit`](crate::Edit) says what handles do. The region stays borrowed for the whole edit,
+  /// which is the `'e` of every handle and of every [`Old`](crate::Old).
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -149,7 +198,16 @@ impl<T: Flat, S: Storage> Region<T, S> {
     T::reference(unsafe { T::edit(me, 0) })
   }
 
-  /// Makes room for `bytes` more bytes: the storage does not grow until the region holds more.
+  /// Makes room for at least `bytes` more bytes.
+  ///
+  /// The storage does not grow again until the region uses more than that.
+  ///
+  /// # Panics
+  ///
+  /// If the region would exceed what the pointers of its root reach, or if the storage does not
+  /// give the bytes.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -164,27 +222,30 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// }
   /// assert_eq!(r.entries.len(), 100);
   /// ```
-  ///
-  /// # Panics
-  /// If the region would exceed its limit, or the storage does not give the bytes.
   pub fn reserve(&mut self, bytes: usize) {
     let end = self.bump.len().saturating_add(bytes);
     // SAFETY: the region is borrowed for the call, and nothing else borrows it.
     unsafe { Bump::grow(&raw mut self.bump, end, end) };
   }
 
-  /// The bytes in use, borrowed: the value, what it reaches, and what edits left behind. `None` if
-  /// some of them may not be initialized: after an edit handed out a `&mut` that can reach padding
-  /// (a value of a type with padding (`*e.field() = ..`), a list of them as a slice, or a pinned
-  /// view of a type with padding or pointers), since an assignment through it writes the padding as
-  /// uninitialized bytes. It allocates nothing.
+  /// Returns the bytes in use, or `None` if some of them may be uninitialized.
   ///
-  /// The bytes load back as a region if [`view`](crate::view) accepts them: if their pointees are
-  /// in the order of a copy (see [`from_bytes_in`](Self::from_bytes_in)), and its check does not
-  /// stop at its limit. Edits may move pointees out of that order, and so does a list built from
-  /// an iterator that yields more than its size hint, which moves after the pointees of its first
-  /// elements as it grows. A copy, `Region::new(&*r)` (or `new_in`), has the bytes in that order,
-  /// without what edits left behind.
+  /// They hold the value, what it points to, and what edits left behind. Nothing is copied.
+  ///
+  /// To save a region that was edited, save a copy, `Region::new(&*region)`. It always has bytes,
+  /// without what edits left behind, and they load back unless a value breaks a rule of its type
+  /// (see [`flat`](macro@crate::flat#rules)) or the check stops at its limit (see
+  /// [`view`](crate::view#errors)). Those of the edited region itself may not, for two reasons:
+  ///
+  /// - They are `None` after an edit gave out a `&mut` that reaches padding: `*e.field() = ..` for
+  ///   a type with padding, a list of such a type as a slice, or a [pinned view](crate::Place::pin)
+  ///   of a type with padding or pointers. An assignment through it can leave the padding
+  ///   uninitialized.
+  /// - A loader wants the pointees in the order in which a copy writes them. An edit can put one
+  ///   out of this order, and so can a list built from an iterator with more items than its
+  ///   `size_hint` says. [`view`](crate::view) tells whether the bytes load.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Near, Region, flat};
@@ -209,21 +270,39 @@ impl<T: Flat, S: Storage> Region<T, S> {
     self.bump.init.then(|| unsafe { slice::from_raw_parts(self.bump.base(), self.bump.len()) })
   }
 
-  /// The region whose image is `bytes`, which may have any alignment, in `storage`: the
-  /// bytes are copied as they are, to an address aligned as a region is, then checked there as
-  /// [`view`](crate::view) checks them. Nothing is rearranged: edits append after the image. The
-  /// check of `puns` requires the pointees in the order of a copy, so that each is reached by
-  /// one pointer, which the edits of a region rely on: what [`as_bytes`](Self::as_bytes)
-  /// returns for a copy, `Region::new(&*r)`, with gaps that no pointer reaches too. Bytes whose
-  /// pointees are shared, or out of that order, are refused, as `view` refuses them: save a copy,
-  /// which is in that order.
+  /// Loads a region from the bytes of one, in `storage`.
+  ///
+  /// The bytes are copied into the storage, from any address, and checked there as
+  /// [`view`](crate::view) checks them. Nothing is rearranged, and edits append after them.
+  /// [`as_bytes`](Self::as_bytes) says which regions have bytes that load.
   ///
   /// # Errors
-  /// In this order: [`Error::Invalid`] with [`puns::Error::Size`] for fewer bytes than a `T` or
-  /// more than the limit of `T`, [`Error::Alloc`] if the storage does not give the bytes for
-  /// them, and [`Error::Invalid`] with what `puns` found if the copy is not the image of a valid
-  /// `T` in the order of a copy, or with [`puns::Error::Limit`] where its check stops, as
-  /// [`view`](crate::view#errors) says.
+  ///
+  /// - [`Error::Invalid`] with [`puns::Error::Size`] if `bytes` is shorter than a `T`, or longer
+  ///   than what the pointers of a `T` reach. The storage is not asked for anything then.
+  /// - [`Error::Alloc`] if the storage does not give the bytes.
+  /// - [`Error::Invalid`] with what the check found, as [`view`](crate::view#errors) says.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use core::mem::MaybeUninit;
+  ///
+  /// use nearest::{Near, Region, Word, flat};
+  ///
+  /// #[flat]
+  /// struct Msg { id: u8, body: Near<str> }
+  ///
+  /// let saved = Region::new(Msg::new(1, "hi"));
+  /// let bytes = saved.as_bytes().unwrap();
+  ///
+  /// // 64 bytes on the stack, which leaves room for edits.
+  /// let storage = [MaybeUninit::<Word>::uninit(); 8];
+  /// let mut msg = Region::<Msg, _>::from_bytes_in(bytes, storage)?;
+  /// msg.edit().body().set("hello");
+  /// assert_eq!((msg.id, &*msg.body), (1, "hello"));
+  /// # Ok::<(), nearest::Error>(())
+  /// ```
   pub fn from_bytes_in(bytes: &[u8], storage: S) -> Result<Self, Error> {
     fits::<T>();
     if bytes.len() < size_of::<T>() || bytes.len() > limit::<T>() {
@@ -238,8 +317,24 @@ impl<T: Flat, S: Storage> Region<T, S> {
     Ok(r)
   }
 
-  /// The region whose bytes are a copy of `bytes`, in `storage`, which are trusted, or
-  /// that the caller checked itself: nothing is checked, and nothing is copied but the bytes.
+  /// Loads a region from bytes that are known to be valid, in `storage`.
+  ///
+  /// This is [`from_bytes_in`](Self::from_bytes_in) without the check: the bytes are copied, and
+  /// none of them is looked at.
+  ///
+  /// # Panics
+  ///
+  /// If the storage does not give the bytes.
+  ///
+  /// # Safety
+  ///
+  /// [`from_bytes_in`](Self::from_bytes_in) must accept `bytes` as a `T`, in this build. Reading
+  /// and editing the region rely on all that it checks.
+  ///
+  /// Bytes that it or [`view`](crate::view) accepted are such bytes, in every build in which `T`
+  /// has the same layout. Those that [`as_bytes`](Self::as_bytes) returns may not be, as it says.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::{Buf, Near, Region, flat};
@@ -254,17 +349,6 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// let back = unsafe { Region::<Msg>::from_bytes_unchecked_in(bytes, Buf::default()) };
   /// assert_eq!((back.id, &*back.body), (1, "hi"));
   /// ```
-  ///
-  /// # Safety
-  /// In this build, [`from_bytes_in`](Self::from_bytes_in) would accept `bytes`: every offset
-  /// and length is an `O` that `from_isize` makes (see [`Offset`](crate::Offset)), and the
-  /// pointees are in the order of a copy, so each is reached by one pointer only, and overlaps no
-  /// other value: the bytes are a tree, which the edits of a region rely on. Bytes that
-  /// `from_bytes_in` or [`view`](crate::view) accepted are such bytes in every build with the
-  /// same layout of `T`. The bytes of [`as_bytes`](Self::as_bytes) may not be: see there.
-  ///
-  /// # Panics
-  /// If the storage does not give the bytes for them.
   #[must_use]
   pub unsafe fn from_bytes_unchecked_in(bytes: &[u8], storage: S) -> Self {
     fits::<T>();
@@ -276,7 +360,9 @@ impl<T: Flat, S: Storage> Region<T, S> {
 }
 
 impl<T, S: Storage> Region<T, S> {
-  /// Bytes in use, including those no longer reachable after edits.
+  /// Returns how many bytes are in use, with those that edits left behind.
+  ///
+  /// # Examples
   ///
   /// ```
   /// use nearest::Region;
@@ -302,13 +388,14 @@ impl<T, S: Storage> Deref for Region<T, S> {
   }
 }
 
-/// A copy of the bytes in use, in a clone of the storage: one `memcpy`.
+/// Copies the bytes in use into a clone of the storage, with one `memcpy`.
 ///
-/// For a [`Buf`](crate::Buf), that is one block, with the room that the region had for its next
-/// edits, but not the one that [`reserve`](Region::reserve) made. `Region::new_in(&*r, storage)` is
-/// a copy of what is reachable only.
+/// For a [`Buf`](crate::Buf) this is one allocation. The copy has as much room for its next edits
+/// as the region had, without what [`reserve`](Region::reserve) asked for.
+/// `Region::new_in(&*region, storage)` copies only what is reachable.
 ///
 /// # Panics
+///
 /// If the clone of the storage does not give the bytes.
 impl<T, S: Storage + Clone> Clone for Region<T, S> {
   fn clone(&self) -> Self {
@@ -322,7 +409,9 @@ impl<T: fmt::Debug, S: Storage> fmt::Debug for Region<T, S> {
   }
 }
 
-/// Shows the value, as the value does.
+/// Shows the value.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::Region;
@@ -347,27 +436,7 @@ impl<T: Eq, S: Storage> Eq for Region<T, S> {}
 // move with it.
 impl<T, S: Storage + Unpin> Unpin for Region<T, S> {}
 
-/// With the `serde` feature: a region is its bytes, written with `serialize_bytes`: those of
-/// [`as_bytes`](Region::as_bytes) if they load back as the region, or else those of a copy. If the
-/// copy does not load either, where the check of [`view`](crate::view#errors) stops at its limit,
-/// it is a custom error of the serializer. Like any image, they hold the layout of the target, and
-/// distances and lengths in the byte order of their [`Offset`] (native-endian for `i16`, `i32`,
-/// `i64`).
-///
-/// ```
-/// use nearest::{Near, Region, flat};
-///
-/// #[flat]
-/// #[derive(Debug, PartialEq)]
-/// struct Msg { id: u32, body: Near<str> }
-///
-/// let mut r = Region::new(Msg::new(1, "hi"));
-/// r.edit().body().set("hello");
-/// let json = serde_json::to_string(&r)?;
-/// let back: Region<Msg> = serde_json::from_str(&json)?;
-/// assert_eq!(back, r);
-/// # Ok::<(), serde_json::Error>(())
-/// ```
+/// Writes the bytes of the region, as [the `serde` feature](Region#the-serde-feature) says.
 #[cfg(feature = "serde")]
 impl<T: Flat, S: Storage> ::serde::Serialize for Region<T, S> {
   fn serialize<Z: ::serde::Serializer>(&self, serializer: Z) -> Result<Z::Ok, Z::Error> {
@@ -386,10 +455,9 @@ impl<T: Flat, S: Storage> ::serde::Serialize for Region<T, S> {
   }
 }
 
-/// With the `serde` feature: a region from its bytes, checked as
-/// [`from_bytes`](Region::from_bytes) checks them; an [`Error`] is a custom error of the
-/// deserializer. Bytes are accepted borrowed, owned, or as a sequence of `u8` (as JSON writes
-/// them).
+/// Loads a region from its bytes, as [the `serde` feature](Region#the-serde-feature) says.
+///
+/// The format may give the bytes borrowed or owned, or as a sequence of `u8`.
 #[cfg(feature = "serde")]
 impl<'de, T: Flat, S: Storage + Default> ::serde::Deserialize<'de> for Region<T, S> {
   fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

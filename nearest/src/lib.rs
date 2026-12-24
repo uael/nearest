@@ -1,389 +1,24 @@
-//! Self-relative pointers in one buffer.
-//!
-//! A [`Region<T>`] keeps a `T` and everything it points to in one buffer. A pointer is a
-//! [`Near<T>`]: 4 bytes (or 2, or 8: see [Pointer widths](#pointer-widths)) holding the distance
-//! from its own address to its pointee. So copying the buffer copies the whole value (`Clone` is
-//! a `memcpy`), reading is plain `&T` with `Near` dereferencing like `Box`, and the bytes mean
-//! the same at any address, so a region can be written out and read back.
-//!
-//! ```
-//! use nearest::{Edit, Near, Region, flat};
-//!
-//! #[flat]
-//! struct Block { id: u32, insts: Near<[Inst]>, next: Option<Near<Block>> }
-//! #[flat]
-//! struct Inst { op: u8, args: Near<[u32]> }
-//!
-//! // Build. Constructors take anything that can be written as the field's type.
-//! let mut r = Region::new(Block::new(0, (Inst::new(1, [10, 20, 30]), Inst::new(2, ())), None));
-//!
-//! // Read. It is `&Block`.
-//! assert_eq!(r.insts[0].args[1], 20);
-//!
-//! // Edit. `r.edit()` is `&mut Edit<Block>`; every field has a method of the same name.
-//! let b = r.edit();
-//! *b.id() = 7;
-//! b.insts().push(Inst::new(9, [1, 2])).args().push(3);   // `push` returns the new element
-//! b.insts().at(0).args()[1] = 21;                         // plain data is a real slice
-//! b.insts().retain(|inst| inst.op != 2);
-//!
-//! // Move. A value that leaves its place can be written anywhere else in the region, in O(1).
-//! let inst = b.insts().remove(0);                                 // like `Vec::remove`
-//! b.next().insert(Block::new(1, (), None)).insts().push(inst);    // the instruction changes block
-//! assert_eq!(b.next().as_ref().map(|n| &n.insts[0].args[..]), Some(&[10, 21, 30][..]));
-//! let tail = b.next().take();                                     // like `Option::take`
-//! drop(tail);
-//!
-//! // Compact. A copy into a new region keeps only what is reachable.
-//! r = Region::new(&*r);
-//! assert_eq!((r.id, r.insts.len(), &r.insts[0].args[..]), (7, 1, &[1, 2, 3][..]));
-//! assert!(r.next.is_none());
-//!
-//! // Save and load. The bytes of a region are its image; loading checks them.
-//! let bytes = r.as_bytes().unwrap();
-//! let copy = Region::<Block>::from_bytes(bytes)?;
-//! assert_eq!(copy.insts[0].op, 9);
-//! // A memory-mapped file, or any slice aligned as a region is (to 8 bytes), is read in place.
-//! let block: &Block = nearest::view(bytes)?;
-//! assert_eq!(block.id, 7);
-//! # Ok::<(), nearest::Error>(())
-//! ```
-//!
-//! Enums get a view of their variant, and `replace` returns the old value, like
-//! `mem::replace`; written somewhere else in the region, it moves there:
-//!
-//! ```
-//! use nearest::{Edit, Near, Region, flat};
-//!
-//! #[flat]
-//! enum Expr { Lit(i64), Neg(Near<Expr>), Add(Near<Expr>, Near<Expr>) }
-//!
-//! /// `--x` becomes `x`, bottom up.
-//! fn simplify(e: &mut Edit<Expr>) {
-//!   match e.as_mut() {
-//!     ExprMut::Lit(_) => {}
-//!     ExprMut::Neg(x) => simplify(x),
-//!     ExprMut::Add(args) => { simplify(args._0()); simplify(args._1()); }
-//!   }
-//!   if let ExprMut::Neg(x) = e.as_mut() && let ExprMut::Neg(y) = x.as_mut() {
-//!     let inner = y.replace(Expr::Lit(0));     // like `mem::replace`: the old value comes back
-//!     e.set(inner);                            // and moves up, O(1)
-//!   }
-//! }
-//!
-//! fn show(e: &Expr) -> String {
-//!   match e {
-//!     Expr::Lit(n) => n.to_string(),
-//!     Expr::Neg(x) => format!("-{}", show(x)),
-//!     Expr::Add(a, b) => format!("({} + {})", show(a), show(b)),
-//!   }
-//! }
-//!
-//! let mut r = Region::new(Expr::add(Expr::Lit(1), Expr::neg(Expr::Lit(2))));
-//! let e = r.edit();
-//! simplify(e);
-//! let old = e.replace(Expr::Lit(0));
-//! e.set(Expr::neg(old));                       // wrap: the old value moves, O(1)
-//! if let ExprMut::Neg(x) = e.as_mut() && let ExprMut::Add(args) = x.as_mut() {
-//!   let a = args._0().replace(Expr::Lit(0));   // swap two children: three moves
-//!   let b = args._1().replace(a);
-//!   args._0().set(b);
-//! }
-//! assert_eq!(show(&r), "-(-2 + 1)");
-//! let e = r.edit();
-//! let old = e.replace(Expr::Lit(0));
-//! e.set(Expr::neg(Expr::neg(old)));
-//! simplify(e);
-//! assert_eq!(show(&r), "-(-2 + 1)");
-//! ```
-//!
-//! # Editing
-//!
-//! [`Region::edit`] returns the handle of the root, a `&mut` [`Edit<T>`], or a [`Plain`] if the
-//! root is plain data. Handles reach every place in the region, and every handle has `set`,
-//! `replace` and `update`, also through the trait [`Handle`] for code generic over the stored type:
-//!
-//! | Place | Handle | Operations |
-//! |---|---|---|
-//! | plain data (numbers, `bool`, arrays of them, ..) | [`Place`], given as [`Plain`] | `*` is the value: `*e.count() += 1` |
-//! | `#[flat]` struct | generated | a method per field, `set`, `replace`, `update` |
-//! | `#[flat]` enum `X` | generated | `as_mut()` (returns `XMut`) if a variant has fields, `set`, `replace`, `update` |
-//! | `Near<T>` | the handle of the `T` | |
-//! | `Near<[T]>` | [`Place`] | `push`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at`, `set`, `replace`, `update` |
-//! | `Option<Near<T>>` | [`Place`] | `as_mut`, `insert`, `take`, `set`, `replace`, `update` |
-//! | `Near<str>` | [`Place`] | `set`, `replace`, `update` |
-//!
-//! Handles dereference to the value they designate, and mutably so for data without pointers
-//! (`T: Copy`). The getters (field methods, `at`, `push`, `as_mut`, ..) give a `&mut` to the handle
-//! of the place, but a [`Plain`] by value for plain data, so that one star reaches the value; a
-//! `#[flat]` type that is `Copy` takes two (`**e.term() = Term::Ret(0)`), since its handle is the
-//! one with its field methods. A handle borrows its parent handle, so one handle is usable at a
-//! time, and no reference into the buffer outlives a change that may grow it.
-//!
-//! A handle has two lifetimes, `&'a mut Edit<'e, T>`: `'a` borrows the parent handle, `'e` is the
-//! edit, the borrow of the region taken by `Region::edit`. Both can be left out in the usual
-//! case, `fn pass(e: &mut Edit<Expr>)`; a function that returns a handle or an [`Old`] names
-//! them: `fn pop<'e>(list: &mut Edit<'e, Near<[Inst]>>) -> Old<'e, Inst>`.
-//!
-//! `set` assigns; `replace`, `remove` on a list and `take` on an optional pointer return the value
-//! that left its place as an [`Old`], which can be written into any other place of the region in
-//! O(1). `update` builds the new value from the old one in a closure, so that wrapping needs no
-//! placeholder: `e.update(Expr::neg)`, or `e.update(|old| Expr::add(old, Expr::Lit(1)))`. Edits
-//! append: compact with `Region::new(&*region)`.
-//!
-//! # Several fields at once
-//!
-//! One handle is usable at a time, because any handle may grow the buffer. `pin()` on a `&mut
-//! Edit<T>` gives a `Pin<&mut T>` in which several places are borrowed together, for reading,
-//! writing plain data and assigning values without pointers; nothing is pushed, built or moved
-//! through it. `project()` returns the fields, pinned;
-//! [`Near::as_pin_mut`] goes to the pointee of a pointer and `iter_pin_mut` to the elements of a
-//! list.
-//!
-//! ```
-//! use core::pin::Pin;
-//!
-//! use nearest::{Near, Region, flat};
-//!
-//! #[flat]
-//! enum Expr { Lit(i64), Neg(Near<Expr>), Add(Near<Expr>, Near<Expr>) }
-//!
-//! /// Adds `by` to every literal.
-//! fn bump(e: Pin<&mut Expr>, by: i64) {
-//!   match e.project() {
-//!     ExprPin::Lit(mut n) => *n += by,
-//!     ExprPin::Neg(x) => bump(x.as_pin_mut(), by),
-//!     ExprPin::Add(a, b) => {
-//!       let (a, b) = (a.as_pin_mut(), b.as_pin_mut()); // both at once
-//!       bump(a, by);
-//!       bump(b, by);
-//!     }
-//!   }
-//! }
-//!
-//! let mut r = Region::new(Expr::add(Expr::Lit(1), Expr::neg(Expr::Lit(2))));
-//! bump(r.edit().pin(), 10);
-//! assert!(matches!(&*r, Expr::Add(a, _) if matches!(**a, Expr::Lit(11))));
-//! ```
-//!
-//! # Pointer widths
-//!
-//! A `Near<T>` keeps its distance in an `i32`, so a region holds at most 2 GiB. The second
-//! parameter of `Near<T, O>` picks another [`Offset`]: `i16`, 2 bytes, for regions of at most
-//! 32 KiB, or `i64`, 8 bytes, for regions as large as memory. List and string lengths are `O`s
-//! too. Each field picks its width, and a type can take it as a parameter. The pointers of the
-//! root bound the region, and a pointer may only lead to types whose pointers are at least as
-//! wide (checked at compile time), so every distance fits. Building or editing past the bound
-//! panics, as growing past what the storage gives does, and bytes longer than it do not load.
-//!
-//! `i16`, `i32` (the default) and `i64` are in the byte order of the machine, as are the numbers
-//! of Rust (`u32`, `f64`, ...): the bytes of a region of them are those of the machine that wrote
-//! them, and load as the same value only on a machine of the same byte order. **Bytes that cross
-//! machines** (a file, the network) use the signed integers of a fixed byte order of
-//! [`puns::num`] as offsets (`i16le`, `i32le`, `i64le`, `i16be`, `i32be`, `i64be`) and its other
-//! numbers as data (`u32le`, `f64be`, `u16bec<V>`, ...): with them the bytes of a region are the
-//! same on every machine. Where the order is the machine's they read as fast as the native ones
-//! (the same instructions on x86-64), elsewhere with a byte swap; they are aligned to 1, so a type
-//! that holds them may be laid out tighter. `Offset` is an `unsafe` trait that a type of yours can
-//! implement as well (see [`Offset`]).
-//!
-//! ```
-//! use nearest::{Near, Offset, Region, flat};
-//!
-//! #[flat]
-//! struct Table<O: Offset> { name: Near<str, O>, rows: Near<[u64], O> }
-//!
-//! let small = Region::new(Table::<i16>::new("small", [1, 2, 3]));
-//! let large = Region::new(Table::<i64>::new("large", [1, 2, 3]));
-//! assert_eq!((small.rows[2], large.rows[2]), (3, 3));
-//! assert_eq!((size_of::<Table<i16>>(), size_of::<Table<i64>>()), (4, 16));
-//! ```
-//!
-//! # One version read as another
-//!
-//! Every `#[flat]` type is also a [`puns::Pun`] type: its layout and its valid values are known
-//! at compile time. A [`Near`] holds an eager aim of `puns` ([`puns::layout::Aim`]): its offset,
-//! and its pointee at the address of the pointer plus the offset. The loaders are the check of
-//! `puns` ([`puns::from_head`]), which checks a value that holds one with its pointee, and the
-//! pointees of the pointee. So the bytes saved by one version of a program load as the next, in
-//! place, when they are a value of it:
-//!
-//! ```
-//! use nearest::{Error, Near, Region, flat, puns::Error::Validity};
-//!
-//! #[flat]
-//! enum Expr { Lit(i64), Neg(Near<Expr>), Add(Near<Expr>, Near<Expr>) }
-//!
-//! /// The next version: one more variant, at the end.
-//! #[flat]
-//! enum NewExpr { Lit(i64), Neg(Near<NewExpr>), Add(Near<NewExpr>, Near<NewExpr>), Mul(Near<NewExpr>, Near<NewExpr>) }
-//!
-//! fn eval(e: &NewExpr) -> i64 {
-//!   match e {
-//!     NewExpr::Lit(n) => *n,
-//!     NewExpr::Neg(x) => -eval(x),
-//!     NewExpr::Add(a, b) => eval(a) + eval(b),
-//!     NewExpr::Mul(a, b) => eval(a) * eval(b),
-//!   }
-//! }
-//!
-//! let old = Region::new(Expr::add(Expr::Lit(1), Expr::neg(Expr::Lit(2))));
-//! // Checked, not copied: the address of the bytes.
-//! let new: &NewExpr = nearest::view(old.as_bytes().unwrap()).unwrap();
-//! assert_eq!(eval(new), -1);
-//! // The other way, a `Mul` is no `Expr`: refused where its tag is.
-//! let mul = Region::new(NewExpr::mul(NewExpr::Lit(2), NewExpr::Lit(3)));
-//! let refused = Some(Error::Invalid(Validity { at: 0 }));
-//! assert_eq!(nearest::view::<Expr>(mul.as_bytes().unwrap()).err(), refused);
-//! ```
-//!
-//! What `#[pun(..)]` says of a type, `valid(..)` of a field and `assert(..)` of a struct, are
-//! requirements: the loaders check them, and refuse a value that breaks one where the field is,
-//! or where the value is. A region does
-//! not check them when it builds or edits a value: like a field of a struct that safe code can
-//! write, a value of a region may not meet them, and nothing relies on it; such a value is saved
-//! by [`Region::as_bytes`] and refused when loaded.
-//!
-//! ```
-//! use nearest::{Error, Region, flat, puns::Error::Validity};
-//!
-//! #[flat]
-//! #[pun(assert(lo <= hi))]
-//! struct Span { lo: u32, hi: u32 }
-//!
-//! let backwards = Region::new(Span::new(2, 1)); // built: rules are not checked here
-//! let bytes = backwards.as_bytes().unwrap();
-//! assert_eq!(Region::<Span>::from_bytes(bytes).err(), Some(Error::Invalid(Validity { at: 0 })));
-//! assert!(Region::<Span>::from_bytes(Region::new(Span::new(1, 2)).as_bytes().unwrap()).is_ok());
-//! ```
-//!
-//! # Bytes
-//!
-//! [`Region::as_bytes`] returns the bytes in use, borrowed: the value, what it reaches, and what
-//! edits left behind, which no pointer reaches. It is `None` once an edit handed out a `&mut` that
-//! can reach padding (a value of a type with padding (`*e.field() = ..`), a list of them as a
-//! slice, or a pinned view of a type with padding or pointers), since an assignment writes the
-//! padding of a value as uninitialized bytes. [`view`] checks bytes and reads them in place; it is
-//! `const`. [`Region::from_bytes`] copies bytes into a region and checks them there, and keeps them
-//! as they are: edits append after them. Checking accepts the images of valid values whose pointees
-//! are in the order of a copy, with bytes that no pointer reaches between them, without recursion
-//! with the depth of the data, panics or memory from the caller: the pointees form a tree, which
-//! editing a loaded region relies on. The pointees that wait for their check are kept in its frame,
-//! which bounds them: past it, a check stops with [`puns::Error::Limit`] ([`view`](view#errors)
-//! says when). Edits may move pointees out of that order, and so does a list built from an iterator
-//! that yields more than its size hint, so before saving bytes that must load back as a region,
-//! check them, or save a copy, `Region::new(&*r)`, which is in that order and holds only what is
-//! reachable. A value that breaks a rule of its type is refused in the copy too:
-//!
-//! ```
-//! use nearest::{Near, Region, flat};
-//!
-//! #[flat]
-//! struct Msg { id: u8, body: Near<str>, tags: Near<[u8]> }
-//!
-//! let mut r = Region::new(Msg::new(1, "hi", [1]));
-//! r.edit().body().set("hello"); // after the tags: out of the order of a copy
-//! let bytes = match r.as_bytes() {
-//!   Some(bytes) if nearest::view::<Msg>(bytes).is_ok() => bytes.to_vec(),
-//!   _ => Region::new(&*r).as_bytes().unwrap().to_vec(),
-//! };
-//! assert_eq!(&*Region::<Msg>::from_bytes(&bytes)?.body, "hello");
-//! # Ok::<(), nearest::Error>(())
-//! ```
-//!
-//! An [`Error`] says what `puns` found, or that the storage did not give the bytes.
-//! For bytes that are trusted, or checked by the caller, [`Region::from_bytes_unchecked_in`] and
-//! [`view_unchecked`] skip the check and are `unsafe`. The bytes hold the layout of the target,
-//! its values in the byte order of their types, and distances and lengths as their [`Offset`]
-//! writes them (native-endian for `i16`, `i32` and `i64`; as their names say for the offsets of
-//! [`puns::num`]).
-//!
-//! # The `serde` feature
-//!
-//! With the opt-in cargo feature `serde` (which turns on `alloc`), a [`Region`] is `Serialize` and
-//! `Deserialize`, as its bytes: it is written with `serialize_bytes` ([`Region::as_bytes`] if they
-//! load back as the region, or else the bytes of a copy, and an error if those do not load either),
-//! and read back through [`Region::from_bytes_in`], so the bytes are checked and an [`Error`]
-//! becomes the format's error. Formats that have no bytes, such as JSON, write a sequence of
-//! numbers, which is read back too. Any storage with `Default` can be read into. The bytes are
-//! the same as `as_bytes` gives: with the layout of the target, and native-endian unless the types
-//! and the [`Offset`]s fix a byte order, so they suit caches and messages between builds of the
-//! same program, and a format shared across architectures only with types of a fixed byte order.
-//!
-//! ```sh
-//! cargo add nearest --features serde
-//! ```
-//!
-//! ```
-//! # #[cfg(feature = "serde")] {
-//! use nearest::{Near, Region, flat};
-//!
-//! #[flat]
-//! #[derive(Debug, PartialEq)]
-//! struct Msg { id: u32, body: Near<str> }
-//!
-//! let mut r = Region::new(Msg::new(1, "hi"));
-//! r.edit().body().set("hello"); // edited
-//! let json = serde_json::to_string(&r).unwrap();
-//! let back: Region<Msg> = serde_json::from_str(&json).unwrap();
-//! assert_eq!(back, r);
-//! // Bytes that are not a `Msg` are an error of the format, not a panic.
-//! assert!(serde_json::from_str::<Region<Msg>>("[1, 2, 3]").is_err());
-//! # }
-//! ```
-//!
-//! # Storage
-//!
-//! A region keeps its bytes in a [`Storage`], aligned to 8 bytes on every target: `Region<T>` is
-//! `Region<T, Buf<Global>>`, a block of the global allocator, and [`Region::reserve`] makes room up
-//! front. [`Buf`] takes any other allocator. An array of `MaybeUninit<Word>` ([`Word`]: eight bytes
-//! aligned to 8) keeps the bytes in the region itself, and a slice of them in a buffer of your own,
-//! on the stack or static, with no heap; growing past it panics, as growing past what the pointers
-//! reach does. A region in any storage is built with [`Region::new_in`], and loaded with
-//! [`Region::from_bytes_in`]; everything else is the same.
-//!
-//! ```
-//! use core::mem::MaybeUninit;
-//!
-//! use nearest::{Near, Region, Word, flat};
-//!
-//! #[flat]
-//! #[derive(Debug, PartialEq)]
-//! struct Block { id: u32, insts: Near<[u8]> }
-//!
-//! let mut r = Region::new_in(Block::new(0, [1, 2]), [MaybeUninit::<Word>::uninit(); 32]);
-//! r.edit().insts().push(3);
-//! let moved = r; // its bytes move with it
-//! assert_eq!(moved.insts[..], [1, 2, 3]);
-//! assert_eq!(*Region::new(&*moved), *moved); // the same value, on the heap
-//! ```
-//!
-//! The default feature `alloc` provides `Buf<Global>` as the default. Without it the crate needs
-//! no allocator but the storage a region names, and loads and views bytes as with it.
-//!
-//! # Safety model
-//!
-//! - A `Near` has no constructor and is not `Clone`: it only exists inside a region.
-//! - No safe API gives a `&mut T` for a `T` that contains a `Near`; such places are reached
-//!   through handles, which are unsized, so they cannot be swapped or assigned through.
-//! - A region is a tree: builders make fresh pointees, `&T` copies, and the only moves are
-//!   [`Old`] (used at most once) and list operations. Bytes no longer reachable are never
-//!   written again, so an `Old` stays intact for the whole edit, which it keeps borrowed.
-//! - A handle holds a position, not an address, so it stays valid when the buffer grows; real
-//!   references into the buffer borrow the handle.
-//! - Handles and [`Old`] are neither `Send` nor `Sync`: an edit stays on one thread.
-//! - A panic leaves every place either unchanged or holding its complete new value.
-//! - No pointer is made from an integer. Miri runs the tests with Tree Borrows and strict
-//!   provenance.
-//!
-//! What [`puns`] makes of a value that holds a `Near` keeps all of this: it reads such a value
-//! as plain data, makes none by value and no `&mut` to one, and makes a reference to one only
-//! once it checked its pointees, which `Deref` then reads.
-//!
-//! Stored types must be aligned to at most 8 bytes, on every target, and have a non-zero size and
-//! no drop glue (checked at compile time). A region holds at most what the pointers of its root
-//! reach (2 GiB with the default `i32`; see [Pointer widths](#pointer-widths)), or what its
-//! storage gives; growing past that panics.
+// The README is the crate page. Its links lead to docs.rs, and rustdoc keeps the first definition of
+// a link, so these, before it, lead to the items of this build.
+//! [Region]: Region
+//! [Near]: Near
+//! [Edit]: Edit
+//! [Old]: Old
+//! [pin]: Place::pin
+//! [view]: view
+//! [from_bytes]: Region::from_bytes
+//! [as_bytes]: Region::as_bytes
+//! [flat]: macro@flat
+//! [Offset]: Offset
+//! [Storage]: Storage
+//! [Flat trait]: Flat
+//! [Emit]: Emit
+//! [Handle]: Handle
+#![doc = include_str!("../README.md")]
+#![cfg_attr(
+  doc,
+  expect(rustdoc::redundant_explicit_links, reason = "the README names each link, for GitHub")
+)]
 #![no_std]
 #![deny(missing_docs)]
 
@@ -402,50 +37,115 @@ pub use bytes::{Error, view, view_unchecked};
 pub use edit::{Handle, Old, Place, Plain};
 pub use flat::{Emit, Flat};
 pub use near::{Near, Offset};
-/// Makes a struct or enum storable in a region.
+/// Makes a struct or an enum storable in a region.
 ///
-/// It implements [`Flat`] and adds `#[repr(C)]` to structs (unless they are already `C` or
-/// `transparent`) and `#[repr(u8)]` to enums. It derives [`puns::Pun`], so that `#[pun(..)]`
-/// options (`valid(..)` on a field, `assert(..)` on a struct, `bound(..)`) can be written on the
-/// type (see [One version read as another](crate#one-version-read-as-another)); a type must not
-/// derive it again, and the types of the fields of a `pub` type must be as visible as it is. It
-/// generates:
+/// It implements [`Flat`], and generates what you build and edit the type with. For a type `X`:
 ///
-/// - constructors whose parameters take anything that can be written as the field's type
-///   ([`Emit`]): `new` for structs with fields, and one function per enum variant with fields,
-///   named after it in snake case (`project_` for a variant called `Project`), or as
-///   `#[flat(rename = "name")]` on the variant says. A parameter takes what the handle of the field
-///   writes ([`Flat::Value`]): for a field of type `Near<X>` a builder of the `Value` of `X`, whose
-///   pointee it allocates (a list or string builder if `X` is a slice or `str`). For a field
-///   written `T` or `Near<T>`, with `T` a type parameter, it takes a builder of `T`; behind an
-///   alias of these it takes one of `T::Value`, which generic code makes the same with the bound
-///   `T: Flat<Value = T>`; one for a field of plain data marked `#[flat(into)]` takes
-///   `impl Into<FieldType>`;
-/// - for structs with fields, `XInit`, next to `X`: the same builders as the fields of a struct,
-///   named and in any order (`XInit { name: "f", blocks: () }`), which writes what `X::new`
-///   writes, with the same machine code;
-/// - the handle, [`Edit<'e, X>`](Edit), with `set` (assign), `replace` (assign and return the
-///   old value as an [`Old`]), `update` (build the new value from the old one) and `pin` (a
-///   pinned view), and for structs one method per field
-///   (`_0`, `_1`, .. for tuple fields; a trailing underscore for fields named `set`,
-///   `replace`, `pin` or `update`) returning the field's handle, with the field's visibility;
-/// - for a type with fields, `project(self: Pin<&mut X>) -> XPin<'_>`: the fields of a pinned
-///   value, all pinned, as a struct or an enum with the shape of `X`. `X` is `Unpin` exactly when
-///   its fields are, and cannot implement it by hand. The types `XPin` and, for enums with
-///   fields, `XMut` are defined next to `X`;
-/// - for enums with fields, `as_mut` on the handle and the enum `XMut<'a, 'e, S>` it returns, `S`
-///   the storage of the region. Its variants are tuple-like: a variant without fields is a unit,
-///   one with one field holds that field's handle, and one with several fields holds a handle
-///   with a method per field (and no `set` or `replace`, so the variant cannot change under it).
+/// | It generates | For | It is |
+/// |---|---|---|
+/// | `X::new` | a struct with fields | its constructor |
+/// | `XInit` | a struct with fields | the same constructor, with the names of the fields |
+/// | `X::variant` | each variant with fields | its constructor, named after the variant in snake case |
+/// | [`Edit<X>`](Edit) | every type | the handle of a place that holds an `X` |
+/// | `XMut` | an enum with fields | the handles of the fields of its variant |
+/// | `X::project`, `XPin` | a type with fields | the fields of a pinned value |
 ///
-/// The type bounds each of its type parameters by [`Flat`], so the impls that a `derive` writes,
-/// such as `Debug`, which reads the pointees, have that bound: do not write it again. Lifetime
-/// parameters, unions, `repr(packed)`, enum `repr`s other than `u8`, explicit discriminants, empty
-/// enums, enums of more than 256 variants, variants whose constructors would have the same name
-/// (`rename` one) and `#[pin_v2]` are rejected. `#[flat(..)]` on a variant or a field is
-/// read and removed. A variant with fields takes `rename = "name"`, a new name for its
-/// constructor, which no other constructor and not `project` may have; a field takes `into`,
-/// unless it is written as a pointer (`Near<..>`, `Option<Near<..>>`).
+/// `XInit`, `XMut` and `XPin` are types next to `X`, with its visibility.
+///
+/// # Constructors
+///
+/// A constructor takes for each field what the handle of the field writes (see [`Flat::Value`] and
+/// [`Emit`]): for a list or a string its contents, and for a field `Near<T>` a builder of the `T`,
+/// for which it makes the pointer. `XInit { name: "f", blocks: () }` takes the same as `X::new("f",
+/// ())`, in any order.
+///
+/// `#[flat(rename = "name")]` gives the constructor of a variant another name, which two variants
+/// need when theirs would be the same. `#[flat(into)]` makes the parameter of a field of plain data
+/// an `impl Into` of its type:
+///
+/// ```
+/// use nearest::{Near, Region, flat};
+///
+/// #[flat]
+/// enum Value {
+///   Int(#[flat(into)] i64),
+///   #[flat(rename = "text")]
+///   Str(Near<str>),
+/// }
+///
+/// let r = Region::new(Value::int(7u8));
+/// assert!(matches!(&*r, Value::Int(7)));
+/// let r = Region::new(Value::text("hi"));
+/// assert!(matches!(&*r, Value::Str(s) if &**s == "hi"));
+/// ```
+///
+/// No constructor can be called `project`, so that of a variant `Project` is `project_`.
+///
+/// In a generic type, a field `T` or `Near<T>` of a type parameter `T` takes a builder of a `T`. If
+/// it is written with an alias, it takes one of a `T::Value`, which is the same with the bound `T:
+/// Flat<Value = T>`, and a call may have to name the type, as in `X::<u64>::new(5)`.
+///
+/// # Handles
+///
+/// The handle of a struct has a method for each field, with the name and the visibility of the
+/// field, which returns the handle of the field. For a tuple struct these are `_0`, `_1` and so on.
+/// A field called `set`, `replace`, `update` or `pin` gets a trailing underscore, as in `set_`.
+///
+/// The handle of an enum with fields has `as_mut`, which returns an `XMut`. It has the variants of
+/// `X`. One with a single field holds the handle of the field. One with several holds a handle with
+/// a method for each, because only one handle is usable at a time.
+///
+/// # Pinned values
+///
+/// `X::project` takes a `Pin<&mut X>`, such as [`Place::pin`] returns, and returns an `XPin`: a
+/// struct or an enum with the shape of `X`, whose fields are all pinned. `X` is `Unpin` exactly
+/// when its fields are. This is an impl that `#[flat]` writes, so the type cannot have one of its
+/// own.
+///
+/// # Rules
+///
+/// `#[flat]` derives [`puns::Pun`], whose options can be written on the type. Two of them say which
+/// values are valid: `#[pun(valid(..))]` on a field and `#[pun(assert(..))]` on a struct. The
+/// loaders check them. Building and editing a value do not, because safe code can write any value
+/// into a field at any time: a value that breaks a rule is saved by [`Region::as_bytes`], and
+/// refused when it is loaded.
+///
+/// ```
+/// use nearest::{Error, Region, flat, puns::Error::Validity};
+///
+/// #[flat]
+/// #[pun(assert(lo <= hi))]
+/// struct Span { lo: u32, hi: u32 }
+///
+/// let right = Region::new(Span::new(1, 2));
+/// assert!(Region::<Span>::from_bytes(right.as_bytes().unwrap()).is_ok());
+/// let wrong = Region::new(Span::new(2, 1));
+/// let refused = Region::<Span>::from_bytes(wrong.as_bytes().unwrap()).err();
+/// assert_eq!(refused, Some(Error::Invalid(Validity { at: 0 })));
+/// ```
+///
+/// # Layout
+///
+/// A struct becomes `#[repr(C)]`, unless it is already `C` or `transparent`, and an enum
+/// `#[repr(u8)]`. So the layout does not depend on the order that the compiler would choose for the
+/// fields.
+///
+/// # Compile-time errors
+///
+/// `#[flat]` refuses
+///
+/// - a lifetime parameter, because a stored type borrows nothing;
+/// - a union, an enum without variants, and one with more than 256;
+/// - `repr(packed)`, a `repr` of an enum other than `u8`, and an explicit discriminant;
+/// - `#[cfg]` on a field or a variant, because the macro reads the type before the compiler applies
+///   it: write the whole type once for each `cfg`;
+/// - `#[pin_v2]`, and a derive of [`puns::Pun`] beside its own.
+///
+/// The type of a field must be [`Flat`], and as visible as the type. Each type parameter gets the
+/// bound [`Flat`], on the type itself, so that a derive such as `Debug` can read what the pointers
+/// lead to: you do not have to write it.
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -472,45 +172,67 @@ pub use near::{Near, Offset};
 /// assert_eq!((&*fields[0].key, &fields[0].value), ("b", &Json::Null));
 /// assert_eq!(fields[1].value, *Region::new(Json::arr((Json::Null, Json::str("x")))));
 /// ```
-///
-/// A variant's constructor can be given another name, and a parameter of plain data can take
-/// anything that converts to it:
-///
-/// ```
-/// use nearest::{Near, Region, flat};
-///
-/// #[flat]
-/// enum Value {
-///   Int(#[flat(into)] i64),
-///   #[flat(rename = "text")]
-///   Str(Near<str>),
-/// }
-///
-/// let r = Region::new(Value::int(7u8));
-/// assert!(matches!(&*r, Value::Int(7)));
-/// let r = Region::new(Value::text("hi"));
-/// assert!(matches!(&*r, Value::Str(s) if &**s == "hi"));
-/// ```
 pub use nearest_derive::flat;
-/// The crate whose layouts `nearest` declares its pointers with: re-exported, so that the
-/// numbers of a fixed byte order ([`puns::num`]) and the `Pun` of `#[pun(..)]` are those of the
-/// version that `nearest` uses.
+/// The crate that checks the bytes of a region, and has the numbers of a fixed byte order.
+///
+/// It is re-exported so that [`puns::num`], and the derive that `#[pun(..)]` belongs to, are those
+/// of the version that `nearest` uses.
 pub use puns;
 pub use region::Region;
 pub use storage::{Buf, Storage, Word};
 
-/// The handle of a place holding a `T` in a region of the storage `S`, during the edit `'e`:
-/// what [`Region::edit`], field methods and `at` on a list return.
+/// The handle of a place that holds a `T`, during the edit `'e` of a region of the storage `S`.
 ///
-/// They return it as `&mut Edit<'e, T>` (of a region in the default storage), and for plain data
-/// behind a [`Plain`].
+/// [`Region::edit`] returns the handle of the root, and a handle returns those of the places inside
+/// its own:
 ///
-/// Both lifetimes can be left out in a function that only takes a handle; one that returns a
-/// handle or an [`Old`] names them, as in
-/// `fn first<'a, 'e>(b: &'a mut Edit<'e, Block>) -> &'a mut Edit<'e, Inst>`.
+/// | The place holds | Its handle | Its methods |
+/// |---|---|---|
+/// | a `#[flat]` struct | generated | one for each field, which returns the handle of the field |
+/// | a `#[flat]` enum `X` | generated | `as_mut`, if a variant has fields, which returns the handles of the fields as an `XMut` |
+/// | `Near<T>` | the handle of the `T` | |
+/// | plain data, `Near<[T]>`, `Near<str>`, `Option<Near<T>>` | [`Place`] | listed on its page |
 ///
-/// For plain data, lists, strings and optional pointers it is a [`Place`]; for `Near<T>` it is the
-/// handle of the pointee; for `#[flat]` types it is generated.
+/// Every handle also has `set`, `replace`, `update` and `pin`, which [`Place`] documents. It
+/// dereferences to the value, mutably if the value is plain data (`T: Copy`).
+///
+/// A handle is a `&mut Edit<T>`, but that of plain data is a [`Plain`], so that one star reaches the
+/// value: `*c.hits() += 1`. A `#[flat]` type that is `Copy` takes two, as in
+/// `**block.term() = Term::Ret(0)`, because its handle has the methods of its fields.
+///
+/// # Lifetimes
+///
+/// In `&'a mut Edit<'e, T>`, the edit `'e` is the borrow of the region that [`Region::edit`] takes.
+/// Every handle of the edit has the same one. `'a` borrows the handle that this one came from, so
+/// one handle is usable at a time. A function that only takes a handle leaves both out, as `hit`
+/// does below. One that returns a handle, or an [`Old`], names them:
+///
+/// ```
+/// use nearest::{Edit, Near, Old, Region, flat};
+///
+/// #[flat]
+/// struct Block { insts: Near<[Inst]> }
+/// #[flat]
+/// struct Inst { op: u8, args: Near<[u32]> }
+///
+/// fn first<'a, 'e>(b: &'a mut Edit<'e, Block>) -> &'a mut Edit<'e, Inst> {
+///   b.insts().at(0)
+/// }
+///
+/// fn pop<'e>(b: &mut Edit<'e, Block>) -> Old<'e, Inst> {
+///   let last = b.insts().len() - 1;
+///   b.insts().remove(last)
+/// }
+///
+/// let mut r = Region::new(Block::new([Inst::new(1, [10]), Inst::new(2, [20])]));
+/// let b = r.edit();
+/// *first(b).op() = 3;
+/// let popped = pop(b);
+/// b.insts().insert(0, popped);
+/// assert_eq!((r.insts[0].op, r.insts[1].op), (2, 3));
+/// ```
+///
+/// # Examples
 ///
 /// ```
 /// use nearest::{Edit, Near, Region, flat};
