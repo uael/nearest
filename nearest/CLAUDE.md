@@ -169,8 +169,8 @@ The contract (the trait's `# Safety`, keep both the same):
   `|n| <= LIMIT`; so `from_isize(0)` is all zero bytes, and the only valid offset whose integer
   is 0: zeroed memory reads as 0 (null, an empty list), and a `None` is never read as a `Near`;
 - `O::NonZero` is `O` without zero: same size and alignment, valid for every pattern but zero,
-  its layout the integer of `O` without zero (the same byte order and sign),
-  `Option<O::NonZero>` of `O`'s size with `None` zero, `Into<O>` keeping the bytes;
+  its layout the integer of `O` without zero (the same byte order and sign), and
+  `Option<O::NonZero>` of `O`'s size with `None` zero;
 - `from_isize` and `to_isize` depend only on their argument, never panic (a panic between
   allocating and linking would leave a zero `Near`, I7), and do nothing else. `from_isize` is
   only called within `LIMIT`.

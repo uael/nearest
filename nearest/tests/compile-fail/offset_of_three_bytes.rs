@@ -13,9 +13,6 @@ struct Three([u8; 3]);
 #[repr(C)]
 struct NonZeroThree(NonZero<u8>, [u8; 2]);
 
-impl From<NonZeroThree> for Three {
-  fn from(n: NonZeroThree) -> Self { Three([n.0.get(), n.1[0], n.1[1]]) }
-}
 
 // SAFETY: not kept: three bytes.
 unsafe impl Offset for Three {

@@ -30,9 +30,9 @@ note: erroneous constant encountered
   = note: this note originates in the derive macro `Pun` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 note: erroneous constant encountered
-  --> tests/compile-fail/offset_of_three_bytes.rs:27:1
+  --> tests/compile-fail/offset_of_three_bytes.rs:24:1
    |
-27 | #[flat]
+24 | #[flat]
    | ^^^^^^^
    |
    = note: this note originates in the derive macro `::nearest::puns::Pun` (in Nightly builds, run with -Z macro-backtrace for more info)

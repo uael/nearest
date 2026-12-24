@@ -129,9 +129,6 @@ fn contract<O: Ordered>() {
     assert_eq!(decode(bytes, O::ENDIAN), n, "{n} is {bytes:?}");
     assert_eq!(bytes.iter().all(|byte| *byte == 0), n == 0);
     assert_eq!(non_zero::<O>(bytes).is_some(), n != 0);
-    if let Some(stored) = non_zero::<O>(bytes) {
-      assert_eq!(bytes_of(&stored.into()), bytes);
-    }
   }
   // Every integer of the width, as `to_isize` reads it: also those a region never holds.
   for n in [least, most, least + 1, most - 1] {
@@ -347,16 +344,10 @@ macro_rules! offsets {
     #[repr(transparent)]
     struct $non_zero(<$int as Offset>::NonZero);
 
-    impl From<$non_zero> for $name {
-      fn from(n: $non_zero) -> Self {
-        Self(n.0.into())
-      }
-    }
-
     // SAFETY: the offset that it holds, whose layout is its own (`repr(transparent)`): any bit
     // pattern, a round trip within its range, zero is the zero bytes; `$non_zero` is the same
     // bytes without zero, its `NonZero` in a `#[repr(transparent)]` struct, so `Option` of it is
-    // its size with `None` zero; `From` keeps the bytes.
+    // its size with `None` zero.
     unsafe impl Offset for $name {
       type NonZero = $non_zero;
       fn from_isize(n: isize) -> Self {
@@ -585,12 +576,6 @@ struct Lenient(i32);
 #[pun(crate = nearest::puns)]
 #[repr(transparent)]
 struct NonZeroLenient(NonZero<i32>);
-
-impl From<NonZeroLenient> for Lenient {
-  fn from(n: NonZeroLenient) -> Self {
-    Self(n.0.get())
-  }
-}
 
 // SAFETY: an `i32` of the target, in its byte order, every bit pattern, read with `as`; `as`
 // round-trips within `LIMIT`; `NonZeroLenient` is the same bytes without zero.
