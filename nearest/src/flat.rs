@@ -242,8 +242,8 @@ impl<S: Storage> Bump<S> {
     unsafe {
       let at = align_up((*this).len + inset, align) - inset;
       let end = at.saturating_add(size);
-      if end > (*this).cap && !Self::extend(this, end) {
-        Self::refuse(this, end);
+      if end > (*this).cap {
+        Self::extend(this, end);
       }
       (*this).len = end;
       at
@@ -270,14 +270,30 @@ impl<S: Storage> Bump<S> {
     Held(this)
   }
 
+  /// Makes `end` bytes available.
+  ///
+  /// # Panics
+  /// As for [`grow`](Self::grow).
+  ///
+  /// # Safety
+  /// As for [`alloc`](Self::alloc).
+  #[cold]
+  unsafe fn extend(this: *mut Self, end: usize) {
+    // SAFETY: per the caller.
+    unsafe {
+      if !Self::fill(this, end) {
+        Self::refuse(this, end);
+      }
+    }
+  }
+
   /// Makes `end` bytes available, if the storage gives them: zeroes the bytes past `cap`, twice as
   /// many as are in use and at least 64, asking the storage for more first if it holds fewer than
   /// `end`. Returns whether they are, and otherwise zeroes what the storage holds.
   ///
   /// # Safety
   /// As for [`alloc`](Self::alloc).
-  #[cold]
-  unsafe fn extend(this: *mut Self, end: usize) -> bool {
+  unsafe fn fill(this: *mut Self, end: usize) -> bool {
     // SAFETY: per the caller; the bytes from `cap` to `to` are those of the storage.
     unsafe {
       let (cap, max) = ((*this).cap, (*this).max);
@@ -304,7 +320,7 @@ impl<S: Storage> Bump<S> {
     unsafe {
       let end = (*this).len.saturating_add(more).min((*this).max);
       if end > (*this).cap {
-        Self::extend(this, end);
+        Self::fill(this, end);
       }
       (*this).cap - (*this).len
     }
@@ -397,8 +413,9 @@ pub struct Sink<S> {
   /// How many values with pointers moved here from another place of the region: what they point to
   /// stayed where it was, so it does not stand after them (see [`List::extend`]).
   pub(crate) moved: usize,
-  /// The largest alignment of what was allocated: bytes that move by a multiple of it stay aligned.
-  align: usize,
+  /// Whether something was allocated with each alignment, 1 to [`ALIGN`]. An allocation stores a
+  /// constant here, which costs less than to keep the largest one.
+  aligned: [bool; ALIGN.ilog2() as usize + 1],
 }
 
 impl<S: Storage> Sink<S> {
@@ -406,7 +423,7 @@ impl<S: Storage> Sink<S> {
   /// `buf` points to a live `Bump` while the sink is used, and every access to that `Bump`
   /// meanwhile goes through `buf` (its `me` during an edit).
   pub(crate) const unsafe fn new(buf: *mut Bump<S>) -> Self {
-    Self { buf, moved: 0, align: 1 }
+    Self { buf, moved: 0, aligned: [false; _] }
   }
 
   pub(crate) const fn buf(&self) -> *mut Bump<S> {
@@ -416,14 +433,15 @@ impl<S: Storage> Sink<S> {
   /// `size` bytes whose byte `inset` is aligned to `align`; returns their position.
   #[inline]
   pub(crate) fn alloc(&mut self, size: usize, align: usize, inset: usize) -> usize {
-    self.align = self.align.max(align);
+    self.aligned[align.trailing_zeros() as usize] = true;
     // SAFETY: `buf` is live per `new`, and this reborrow ends with the statement.
     unsafe { Bump::alloc(self.buf, size, align, inset) }
   }
 
-  /// What `n` bytes at the end of the buffer move by a multiple of, to stay aligned.
-  const fn unit(&self, n: usize) -> usize {
-    if n == 0 { 1 } else { self.align }
+  /// What `n` bytes at the end of the buffer move by a multiple of, to stay aligned: the largest
+  /// alignment that was allocated.
+  fn unit(&self, n: usize) -> usize {
+    if n == 0 { 1 } else { 1 << self.aligned.iter().rposition(|is| *is).unwrap_or(0) }
   }
 
   /// # Safety
@@ -1244,6 +1262,17 @@ struct Tail {
   moved: usize,
 }
 
+impl Tail {
+  /// How many bytes it has. Plain elements point to nothing, so there it has none.
+  ///
+  /// # Safety
+  /// It stands after a list of `T`s in the sink's buffer.
+  unsafe fn len<T: Flat, S: Storage>(self, sink: &Sink<S>) -> usize {
+    // SAFETY: the sink's buffer is live.
+    if T::PLAIN { 0 } else { unsafe { (*sink.buf).len - self.at } }
+  }
+}
+
 impl<O: Offset> List<O> {
   /// A new block with room for `cap` elements, its header `[cap][0]`. The elements are aligned
   /// for `T` and for `O`, and the header takes the two `O`s before them.
@@ -1385,17 +1414,11 @@ impl<O: Offset> List<O> {
       }
       self.len += 1;
     }
-    if let Some(tail) = tail.filter(|tail| tail.moved == sink.moved) {
-      let end = self.elem::<T>(self.len.max(cap));
-      // SAFETY: as above. What stands from `end` to the tail is the room to give back.
-      unsafe {
-        let after = (*sink.buf).len - tail.at;
-        let to = tail.at - ((tail.at - end) & !(sink.unit(after) - 1));
-        if to < tail.at {
-          self.slide::<T, _>(sink, tail, to, after);
-          (*sink.buf).len = to + after;
-        }
-      }
+    if self.cap > cap
+      && let Some(tail) = tail.filter(|tail| tail.moved == sink.moved)
+    {
+      // SAFETY: per the caller; the items wrote the tail.
+      unsafe { self.close::<T, _>(sink, tail, cap) };
     }
   }
 
@@ -1409,9 +1432,11 @@ impl<O: Offset> List<O> {
 
   /// Makes room for one more element at least, where the list is: moves up what stands after it.
   ///
-  /// It takes as much room again as the list has, and at least an eighth of what moves, so that a
-  /// long list moves it few times. A storage that does not grow gives half of its room at most, or
-  /// what the element needs: the rest is for what the elements point to.
+  /// It takes as much room again as the list has, that of 16 elements, or an eighth of what moves,
+  /// whichever is most, so that a long list moves it few times. But it takes no more than half of
+  /// the room that is there, since what the elements point to needs some too, and asks the storage
+  /// only when that room is less than a quarter of what moves: a block that was made beforehand is
+  /// used up first.
   ///
   /// # Safety
   /// As for [`reserve`](Self::reserve), and `tail` is what stands after the list.
@@ -1420,12 +1445,29 @@ impl<O: Offset> List<O> {
     // SAFETY: the sink's buffer is live, and each access ends with its statement. The tail moves
     // within the bytes that it had and the new ones.
     unsafe {
-      let after = (*sink.buf).len - tail.at;
-      let more = self.cap.max(4).saturating_mul(size).max(after / 8);
-      let more = more.min(Bump::ahead(sink.buf, more.saturating_mul(2)) / 2).max(size);
+      let after = tail.len::<T, _>(sink);
+      let more = self.cap.max(16).saturating_mul(size).max(after / 8);
+      let more = more.min(Bump::ahead(sink.buf, after / 4) / 2).max(size);
       let more = align_up(more, sink.unit(after));
       Bump::alloc(sink.buf, more, 1, 0);
       *tail = self.slide::<T, _>(sink, *tail, tail.at + more, after);
+    }
+  }
+
+  /// Gives back the room that the list did not fill, but for that of `cap` elements.
+  ///
+  /// # Safety
+  /// As for [`open`](Self::open).
+  unsafe fn close<T: Flat, S: Storage>(&mut self, sink: &mut Sink<S>, tail: Tail, cap: usize) {
+    let end = self.elem::<T>(self.len.max(cap));
+    // SAFETY: per the caller. What stands from `end` to the tail is the room to give back.
+    unsafe {
+      let after = tail.len::<T, _>(sink);
+      let to = tail.at - ((tail.at - end) & !(sink.unit(after) - 1));
+      if to < tail.at {
+        self.slide::<T, _>(sink, tail, to, after);
+        (*sink.buf).len = to + after;
+      }
     }
   }
 
@@ -1447,10 +1489,12 @@ impl<O: Offset> List<O> {
     // SAFETY: per the caller. Pointers within the tail move with their pointees, and those of the
     // elements from `first` on lead into it.
     unsafe {
-      let base = Bump::ptr(sink.buf);
-      ptr::copy(base.add(at), base.add(to), after);
-      base.add(if to > at { at } else { at + after - left }).write_bytes(0, left);
-      shift::<T, _>(sink.buf, self.elem::<T>(first), self.len - first, distance(at, to));
+      if after > 0 {
+        let base = Bump::ptr(sink.buf);
+        ptr::copy(base.add(at), base.add(to), after);
+        base.add(if to > at { at } else { at + after - left }).write_bytes(0, left);
+        shift::<T, _>(sink.buf, self.elem::<T>(first), self.len - first, distance(at, to));
+      }
       self.cap = (to - self.elem::<T>(0)) / size_of::<T>();
       sink.write_len::<O>(self.head - size_of::<O>(), self.cap);
     }

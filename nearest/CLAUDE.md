@@ -377,8 +377,11 @@ those of a copy:
   (`Sink::moved`). Once there is one, the list moves instead, as after a `push`, and what comes after
   it then is a new tail.
 - The list takes as much room again as it has, or an eighth of the tail if that is more, so that a
-  long tail moves few times. A storage that does not grow gives at most half of what it has left. In
-  the end the tail moves back over the room that was not filled, and the bytes that it leaves are
+  long tail moves few times, but at most half of the room that the region has left. It asks the
+  storage for more only when that is less than a quarter of the tail. So a block that was made large
+  enough beforehand stays the only one (`a_region_is_built_in_one_block`), and a list grows in a
+  storage of a fixed size too.
+- In the end the tail moves back over the room that was not filled, and the bytes that it leaves are
   zeroed, as [the bytes in use](#the-bytes-in-use) need.
 - The list keeps the room that it had before, which can hold elements that left it, and the room of
   a move, or lists that take items in turn would move each time.
