@@ -34,8 +34,8 @@
 //!   A rule of the function cannot tell that a block jumps within the blocks: rules read the
 //!   fields of their struct, not what its pointers aim at.
 //! - The file is read into memory at an address that is a multiple of 8, where a compiler would
-//!   map it (`mmap` gives pages, which are): mapping needs a dependency or `unsafe`, and shows
-//!   nothing more. `view` takes bytes aligned as a region is, wherever they come from.
+//!   map it, as `index.rs` does. `view` takes bytes aligned as a region is, wherever they come
+//!   from.
 //! - Editing a region in place (pushing a block, replacing an instruction): see `passes.rs`.
 //! - Reading the file of an older version of the IR as the new one, without converting it, is
 //!   `view` too: see the documentation of the crate.

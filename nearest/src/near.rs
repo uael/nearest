@@ -49,8 +49,8 @@ use crate::{
 /// leaves its bytes behind, so a region in an array, which does not grow, needs room for them too.
 /// [`Region::byte_len`](crate::Region::byte_len) counts all of them. A list whose iterator has more
 /// items than it promises takes room ahead while it is built, at most half of what an array has
-/// left, and gives back what it does not fill, but for less than 8 bytes where its elements point
-/// to values of several alignments.
+/// left, and gives back what it does not fill, or all but less than 8 bytes of it (see
+/// [`from_iter`](Self::from_iter)).
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -420,7 +420,8 @@ impl<T: Flat, O: Offset> Near<[T], O> {
   /// point to stands after the list, so it moves up when the list grows, and the room that no item
   /// fills goes back in the end. So a region is built in one pass: its values stand in the order of
   /// a copy, which a loader takes. A copy has as many bytes, or less than 8 fewer for each such
-  /// list whose items point to values of several alignments. A parser whose lists stand in one
+  /// list: one whose items point to values of several alignments, or whose iterator gave more items
+  /// than it promised. A parser whose lists stand in one
   /// another at any depth gives items of a type that [reads each
   /// itself](crate::Emit#your-own-builders). An iterator whose `size_hint` promises all its items
   /// saves the moves, and the room that the list takes ahead: a storage that does not grow needs

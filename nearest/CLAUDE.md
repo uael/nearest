@@ -338,9 +338,9 @@ nothing that the text alone says:
   compiles only if they are those of the compiled type. Another one borrows each field of a struct,
   which a union refuses outside `unsafe`: so they stand in a safe function.
 - `project` pins each field before it builds `XPin`, so that none goes through a `DerefMut`.
-- A method is called by its path, never on a value: a trait of the user can give every type a
-  `&self` method of the same name, which would come first. No associated type is named through
-  `Self`, since a variant can have its name.
+- A method is called by its path, never on a value of the user: a trait of the user can give every
+  type a `&self` method of the same name, which would come first. No associated type is named
+  through `Self`, since a variant can have its name.
 - What the code binds begins with `__` (`tests/compile-pass/names.rs`). In a pattern, the name of a
   static or of a constant means that one, and hygiene hides neither. The parameters of a constructor
   alone have the names of the fields, for who reads them.
@@ -392,8 +392,8 @@ in the order of a copy:
   and the new elements are aimed again. A pointer within the tail moves with its pointee.
 - An `Old` breaks this, because what it points to stays where it was: a pointer in the tail, or one
   of an element, can lead out of the tail. The `Sink` counts each `Old` with pointers that it takes
-  (`Sink::moved`). Once there is one, the list moves instead, as after a `push`, and what comes after
-  it then is a new tail.
+  (`Sink::moved`). Once there is one, the list moves instead, as after a `push`, and what comes
+  after it then is a new tail.
 - The `Sink` knows which alignments were allocated. A list that grows sets those aside that came
   before its tail (`Tail::before`), so that the `u64` of a root leaves no gap after each list of
   strings. A gap of less than `ALIGN` bytes stays where the tail itself has values of several
@@ -465,8 +465,9 @@ bytes.
 The compact image of a value is what a deep copy writes: the root at 0, then every pointee in the
 order that the copy reaches it (depth first, fields in the order of their declaration, elements in
 order), each at the next position aligned for it, with no spare room in a list and nothing after the
-last. It holds the layout of the target, and the numbers and offsets in the byte order of their
-types. It has no header and no version.
+last. What no field holds, padding and the rest of a variant, is zero, since a copy writes the
+fields alone into zeroed room. So a value has one image. It holds the layout of the target, and the
+numbers and offsets in the byte order of their types. It has no header and no version.
 
 - **`as_bytes`** borrows the bytes in use, with what edits left behind. A load may refuse them,
   since an edit can leave the pointees out of the order of a copy. `Region::new(&*r)` is a copy in
