@@ -29,6 +29,7 @@ follows its pointers. The loaders check bytes with it alone.
 - Public in a private module, because a bound of a public item names them: `aim::Pointee<O>` (see
   [Pointers and `puns`](#pointers-and-puns)), `flat::AsSelf`, for the `Deref` of a `Place` to its
   `T`, and `near::Pinned`, for the `Unpin` of a `Near`. A user can neither name nor implement them.
+  So is `edit::Elements`, the iterator of the `Old` of a list.
 - The feature `alloc` is additive: code that builds without it names every storage, so it builds
   with it. Without it `Region::new` and `Region::from_bytes` go. The loaders that name a storage or
   need none stay, since a check takes no memory. `serde` adds no item.
@@ -153,8 +154,8 @@ Only what cannot be known before:
 - **Indices.** `at`, `insert`, `remove` and `swap` panic out of bounds. `try_at` returns `None`.
 - **One use of a storage.** A storage and an allocator are code of the user, which may hold a handle
   or an `Old` of the very region that waits for it. While a value of a region is copied into another
-  one, the region does not grow, and while it grows, no value of it is copied: both panic
-  (`Bump::hold`).
+  one, the region does not grow, and while it grows, no value of it is copied and no `Old` of a list
+  comes apart: both panic (`Bump::hold`).
 - **Loaded bytes.** The loaders check bytes from outside (see [Bytes](#bytes)). A region built or
   edited in the program is never checked.
 
@@ -360,6 +361,8 @@ refused on a field written as a pointer.
   region it moves, and into another one it is copied, with all that it points to. It is not `Clone`,
   so [the pointees form a tree](#the-pointees-form-a-tree). It cannot be read: nothing ties it to
   the handle that allocates next, so a reference would dangle.
+- The `Old` of a list comes apart into one of each element (`Elements`). They stay in the block of
+  the list, which nothing writes again, since nothing leads to it, and each is given once.
 
 ## Lists
 

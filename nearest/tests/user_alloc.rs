@@ -367,27 +367,32 @@ fn a_region_does_not_grow_while_a_value_of_it_is_copied() {
 }
 
 /// It may also hold a value that left the region whose storage it is. The storage is borrowed while
-/// it grows, so a copy that would read it panics.
+/// it grows, so what would read the value then panics: a copy, and a list that comes apart.
 #[test]
-fn a_value_is_not_copied_while_its_region_grows() {
-  let old: Cell<Option<Old<'_, Near<[Inst]>, Hooked<'_>>>> = Cell::new(None);
-  let copied = Cell::new(false);
-  let copy = || {
-    if let Some(old) = old.take() {
-      let _ = nearest::Region::<Near<[Inst]>>::new(old);
-      copied.set(true);
-    }
-  };
-  let value = Block::new(0, [Inst::new(1, [10])], None);
-  let mut r = nearest::Region::new_in(value, Hooked::new(&copy));
-  let e = r.edit();
-  old.set(Some(e.insts().replace(())));
-  fails(|| {
-    for i in 0..100 {
-      e.insts().push(Inst::new(i, ()));
-    }
-  });
-  let ran = old.take().is_none();
-  let len = e.insts.len();
-  assert_eq!((ran, copied.get(), ops(e)), (true, false, (0..100).take(len).collect()));
+fn a_value_is_not_read_while_its_region_grows() {
+  type Insts<'e, 'x> = Old<'e, Near<[Inst]>, Hooked<'x>>;
+  let copy: fn(Insts<'_, '_>) = |old| drop(nearest::Region::<Near<[Inst]>>::new(old));
+  let take_apart: fn(Insts<'_, '_>) = |old| assert_eq!(old.into_iter().len(), 1);
+  for read in [copy, take_apart] {
+    let old: Cell<Option<Insts<'_, '_>>> = Cell::new(None);
+    let done = Cell::new(false);
+    let run = || {
+      if let Some(old) = old.take() {
+        read(old);
+        done.set(true);
+      }
+    };
+    let value = Block::new(0, [Inst::new(1, [10])], None);
+    let mut r = nearest::Region::new_in(value, Hooked::new(&run));
+    let e = r.edit();
+    old.set(Some(e.insts().replace(())));
+    fails(|| {
+      for i in 0..100 {
+        e.insts().push(Inst::new(i, ()));
+      }
+    });
+    let ran = old.take().is_none();
+    let len = e.insts.len();
+    assert_eq!((ran, done.get(), ops(e)), (true, false, (0..100).take(len).collect()));
+  }
 }

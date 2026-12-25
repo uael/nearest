@@ -86,11 +86,10 @@ fn inline(module: &mut Region<Module>, func: usize, block: usize, inst: usize) {
 
   // The block ends at the call, with a jump into the body that takes the arguments along.
   let cut = caller.blocks().at(block);
-  let insts = cut.insts();
-  let rest: Vec<_> = (inst + 1..insts.len()).rev().map(|i| insts.remove(i)).collect();
-  let InstMut::Call(call) = insts.at(inst).as_mut() else { unreachable!() };
+  let InstMut::Call(call) = cut.insts().at(inst).as_mut() else { unreachable!() };
   let args = call.args().replace(());
-  insts.truncate(inst);
+  let mut insts = cut.insts().replace(()).into_iter();
+  cut.insts().set(Near::from_iter(insts.by_ref().take(inst)));
   let end = cut.end().replace(End::jump(Edge::new(first, args)));
 
   // The body follows, then the rest of the block, whose parameter is the result of the call.
@@ -98,7 +97,7 @@ fn inline(module: &mut Region<Module>, func: usize, block: usize, inst: usize) {
   for block in &body.blocks {
     renumber(blocks.push(block), values, first, after);
   }
-  blocks.push(Block::new([dst], Near::from_iter(rest.into_iter().rev()), end));
+  blocks.push(Block::new([dst], Near::from_iter(insts.skip(1)), end));
 }
 
 /// Moves the numbers of a copied block past the first `values` values and `blocks` blocks, which

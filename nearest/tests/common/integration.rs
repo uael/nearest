@@ -796,6 +796,40 @@ fn enum_handles() {
   assert!(**a == Tree::Leaf(10) && matches!(&**b, Tree::Node(c, _) if **c == Tree::Leaf(3)));
 }
 
+/// The `Old` of a list gives one of each element. Each moves on its own, in any order, within the
+/// region or as a copy into another one.
+#[test]
+fn a_list_that_left_its_place_comes_apart() {
+  let all = [vec![0], vec![1], vec![2]];
+  let block = || {
+    let insts = (Inst::new(0, [0]), Inst::new(1, [1]), Inst::new(2, [2]));
+    region(Block::new(0, insts, None))
+  };
+  for at in 0..=3 {
+    let mut b = block();
+    let e = b.edit();
+    let mut old = e.insts().replace(()).into_iter();
+    e.insts().set(Near::from_iter(old.by_ref().take(at)));
+    assert_eq!(old.len(), 3 - at);
+    // Each list has room of its own from then on.
+    e.insts().push(Inst::new(3, [3]));
+    let rest = e.next().insert(Block::new(1, Near::from_iter(old), None));
+    rest.insts().push(Inst::new(4, [4]));
+    assert_eq!(args(&b), [&all[..at], &[vec![3]]].concat());
+    assert_eq!(args(b.next.as_ref().unwrap()), [&all[at..], &[vec![4]]].concat());
+  }
+  let mut b = block();
+  let e = b.edit();
+  let insts = e.insts().replace(());
+  e.insts().extend(insts.into_iter().rev());
+  assert_eq!(args(&b), [[2], [1], [0]]);
+  let mut old = b.edit().insts().replace(()).into_iter();
+  assert_eq!((old.next().is_some(), old.next_back().is_some(), old.len()), (true, true, 1));
+  let other = region(Block::new(0, Near::from_iter(old), None));
+  assert_eq!(args(&other), [[1]]);
+  assert!(b.insts.is_empty());
+}
+
 /// A value written over another one writes every byte of it, its pointers included: a `None`
 /// over a `Some` is zeros again, from a value on the stack and from a copy of a region's.
 #[test]
@@ -2015,7 +2049,7 @@ fn random_edits_match_a_model() {
       let len = dm.items.len();
       let k = rng.below(len);
       let s = step;
-      match rng.below(24) {
+      match rng.below(25) {
         0 => {
           dm.id = s;
           *de.id() = s;
@@ -2152,6 +2186,16 @@ fn random_edits_match_a_model() {
           om.push(dm.items.remove(k));
           let it = de.items().remove(k);
           other.edit().items().push(it);
+        }
+        23 => {
+          // The items from `n` on move to a new doc in front of `next`.
+          let n = rng.below(len + 1);
+          let (items, next) = (dm.items.split_off(n), dm.next.take());
+          dm.next = Some(Box::new(MDoc { id: s, name: "s".into(), items, next }));
+          let mut items = de.items().replace(()).into_iter();
+          de.items().set(Near::from_iter(items.by_ref().take(n)));
+          let next = de.next().take();
+          de.next().insert(Doc::new(s, "s", Near::from_iter(items), option(next)));
         }
         _ => {
           r = match step % 3 {

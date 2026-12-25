@@ -2,7 +2,7 @@
 
 use std::hint::black_box;
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use nearest::{Near, Region, flat};
 
 #[flat]
@@ -89,6 +89,26 @@ mod vecs {
     let block = |id| Block { id, insts: (0..insts).map(inst).collect() };
     Func { name: "bench".into(), blocks: (0..blocks).map(block).collect() }
   }
+
+  /// What `inline` does.
+  pub fn inline(func: &mut Func, body: &Block) {
+    for i in 0..func.blocks.len() {
+      let insts = func.blocks[i].insts.split_off(50);
+      func.blocks.push(body.clone());
+      func.blocks.push(Block { id: 0, insts });
+    }
+  }
+}
+
+/// Splits each block after 50 instructions and adds a copy of `body`, as to inline a call there.
+fn inline(func: &mut Region<Func>, body: &Block) {
+  let blocks = func.edit().blocks();
+  for i in 0..blocks.len() {
+    let mut insts = blocks.at(i).insts().replace(()).into_iter();
+    blocks.at(i).insts().set(Near::from_iter(insts.by_ref().take(50)));
+    blocks.push(body);
+    blocks.push(Block::new(0, Near::from_iter(insts)));
+  }
 }
 
 /// A left-leaning sum of `depth` additions, built by wrapping the root.
@@ -142,6 +162,15 @@ fn beside_vecs(c: &mut Criterion) {
         inst.op = inst.op.wrapping_add(1);
       }
     });
+  });
+  let body = func(1, 10);
+  g.bench_function("inline", |b| {
+    b.iter_batched_ref(|| near.clone(), |f| inline(f, &body.blocks[0]), BatchSize::LargeInput);
+  });
+  let body = vecs::func(1, 10);
+  g.bench_function("inline, vecs", |b| {
+    let run = |f: &mut vecs::Func| vecs::inline(f, &body.blocks[0]);
+    b.iter_batched_ref(|| vecs.clone(), run, BatchSize::LargeInput);
   });
   g.bench_function("compact", |b| b.iter(|| Region::new(&**black_box(&near))));
   g.bench_function("load", |b| {
