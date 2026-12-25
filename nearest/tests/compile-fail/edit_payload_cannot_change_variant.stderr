@@ -1,8 +1,7 @@
-error[E0599]: the method `set` exists for struct `Place<'_, PhantomData<Expr>>`, but its trait bounds were not satisfied
-  --> tests/compile-fail/edit_payload_cannot_change_variant.rs:10:12
+error[E0609]: no field `0` on type `&mut __NearestEditAdd<'_, Buf<std::alloc::Global>>`
+  --> tests/compile-fail/edit_payload_cannot_change_variant.rs:10:10
    |
 10 |     args.0.set(Expr::Lit(3));
-   |            ^^^ method cannot be called on `Place<'_, PhantomData<Expr>>` due to unsatisfied trait bounds
+   |          ^ unknown field
    |
-   = note: the following trait bounds were not satisfied:
-           `PhantomData<Expr>: Flat`
+   = note: available field is: `__place`

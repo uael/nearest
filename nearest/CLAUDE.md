@@ -331,6 +331,10 @@ nothing that the text alone says:
 - A method is called by its path, never on a value: a trait of the user can give every type a
   `&self` method of the same name, which would come first. No associated type is named through
   `Self`, since a variant can have its name.
+- What the code binds begins with `__` (`tests/compile-pass/names.rs`). In a pattern, the name of a
+  static or of a constant means that one, and hygiene hides neither. The parameters of a constructor
+  alone have the names of the fields, for who reads them.
+- The field of a handle is `__place`, since a `.0` would hide the one of a tuple struct.
 
 `test-macros` has an attribute that puts any item in place of the type, for the tests of this
 (`tests/compile-fail/flat_becomes_*.rs`).
