@@ -35,7 +35,8 @@ use crate::{
 /// numbers.
 ///
 /// The bytes have the layout of the target, and its byte order unless the types fix one (see
-/// [`Offset`](crate::Offset#byte-order)).
+/// [`Offset`](crate::Offset#byte-order)). The compiler chooses the layout of an `Option`, except
+/// that of a pointer or of a `NonZero`, and another version of Rust may change it.
 ///
 /// ```
 /// # #[cfg(feature = "serde")] {
@@ -245,9 +246,9 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// [`view`](crate::view#errors)). Those of the edited region itself may not, for two reasons:
   ///
   /// - They are `None` after an edit gave out a `&mut` that reaches padding: `*e.field() = ..` for
-  ///   a type with padding, a list of such a type as a slice, or a [pinned view](crate::Place::pin)
-  ///   of a type with padding or pointers. An assignment through it can leave the padding
-  ///   uninitialized.
+  ///   a type with padding, such as an `Option<u32>`, a list of such a type as a slice, or a
+  ///   [pinned view](crate::Place::pin) of a type with padding or pointers. An assignment through
+  ///   it can leave the padding uninitialized, while [`set`](crate::Handle::set) writes it.
   /// - A loader wants the pointees in the order in which a copy writes them, and an edit can put
   ///   one out of this order. [`view`](crate::view) tells whether the bytes load.
   ///

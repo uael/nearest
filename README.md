@@ -252,10 +252,11 @@ assert_eq!(key(&module.funcs[2]), key(&Region::new(Func::new(2, [3, 1, 2, 4]))))
 ### Going further
 
 - [`#[flat]`][flat] makes a struct or an enum storable. Its page lists what it generates.
-- [`Near<T>`][Near] is a pointer, `Near<[T]>` a list and `Near<str>` a string. An
-  `Option<Near<T>>` is the size of a `Near<T>`, and [`option`][option] builds one.
+- [`Near<T>`][Near] is a pointer, `Near<[T]>` a list and `Near<str>` a string.
   [`Near::from_iter`][from_iter] takes the items of any iterator, so a parser builds a region in one
   pass.
+- `Option<T>` holds any stored type, and [`option`][option] builds one that holds a pointer. An
+  `Option<Near<T>>` is the size of a `Near<T>`.
 - [`Offset`][Offset] is the integer that a `Near` holds. The default `i32` reaches 2 GiB, `i16`
   makes pointers of 2 bytes and `i64` pointers of 8. With the offsets and the numbers of a fixed
   byte order, the bytes are the same on every machine.

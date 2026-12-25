@@ -593,7 +593,8 @@ fn bytes_after_writes_through_a_mut() {
   r.edit().items()[0] = 3;
   *r.edit().items().at(1) = 4;
   r.edit().items().push(5);
-  assert_eq!(view::<Lst<u32>, _>(r.as_bytes().unwrap(), |l| l.items[..].to_vec()), Ok(vec![3, 4, 5]));
+  let items = view(r.as_bytes().unwrap(), |l: &Lst<u32>| l.items[..].to_vec());
+  assert_eq!(items, Ok(vec![3, 4, 5]));
   let mut r = region(Lst::<Pad>::new([Pad { a: 1, b: 2 }]));
   r.edit().items().at(0).set(Pad { a: 3, b: 4 });
   r.edit().items().push(Pad { a: 5, b: 6 });
@@ -968,6 +969,139 @@ fn option_handles() {
   assert_eq!(o.second.as_deref(), Some(&2));
 }
 
+/// Any stored type may be optional, by value too: its `None` has a tag of its own, or is a value
+/// that the type does not have.
+#[flat]
+#[derive(Debug, PartialEq)]
+#[expect(clippy::option_option, reason = "an optional value of any stored type")]
+struct Maybe {
+  num: Option<u64>,
+  flag: Option<bool>,
+  pad: Option<Pad>,
+  shape: Option<Shape>,
+  name: Option<Near<str>>,
+  list: Option<Near<[Option<u32>]>>,
+  inst: Option<Inst>,
+  expr: Option<Expr>,
+  twice: Option<Option<Near<u32>>>,
+}
+
+const fn nothing() -> Maybe {
+  Maybe {
+    num: None,
+    flag: None,
+    pad: None,
+    shape: None,
+    name: None,
+    list: None,
+    inst: None,
+    expr: None,
+    twice: None,
+  }
+}
+
+fn everything() -> Region<Maybe> {
+  region(Maybe::new(
+    Some(1),
+    Some(false),
+    Some(Pad { a: 2, b: 3 }),
+    Some(Shape::Circle(4)),
+    option(Some("five")),
+    option(Some([Some(6), None])),
+    option(Some(Inst::new(7, [8, 9]))),
+    option(Some(Expr::neg(Expr::Lit(10)))),
+    option(Some(option(Some(11)))),
+  ))
+}
+
+#[test]
+fn optional_values_are_built_and_loaded() {
+  let r = everything();
+  assert_eq!((r.num, r.flag, r.pad), (Some(1), Some(false), Some(Pad { a: 2, b: 3 })));
+  assert_eq!((r.shape, r.name.as_deref()), (Some(Shape::Circle(4)), Some("five")));
+  assert_eq!(r.list.as_deref(), Some(&[Some(6), None][..]));
+  assert_eq!(r.inst.as_ref().map(|inst| (inst.op, &inst.args[..])), Some((7, &[8, 9][..])));
+  assert_eq!(r.expr.as_ref().map(show), Some("-10".into()));
+  assert_eq!(r.twice.as_ref().map(Option::as_deref), Some(Some(&11)));
+  let empty = compact_bytes(&region(nothing()));
+  let images = [r.as_bytes().unwrap().to_vec(), compact_bytes(&r), empty];
+  let loaded = images.each_ref().map(|image| Region::<Maybe>::load(image).unwrap());
+  assert_eq!(loaded.each_ref().map(|r| &**r), [&*r, &*r, &nothing()]);
+  const { assert!(!<Option<u32>>::PLAIN && !<Option<[bool; 2]>>::PLAIN) };
+}
+
+#[test]
+fn optional_values_are_edited() {
+  let mut r = region(nothing());
+  let e = r.edit();
+  *e.num().insert(0) += 1;
+  assert!(e.flag().as_mut().is_none());
+  e.flag().set(Some(false));
+  *e.pad().insert(Pad { a: 2, b: 0 }).b() = 3;
+  e.shape().insert(Shape::Dot).set(Shape::Circle(4));
+  e.name().insert("").set("five");
+  e.list().insert([Some(6)]).push(None);
+  e.inst().insert(Inst::new(7, [8])).args().push(9);
+  e.expr().insert(Expr::Lit(10)).update(Expr::neg);
+  e.twice().insert(None).insert(11);
+  assert_eq!(*r, *everything());
+  assert!(r.as_bytes().is_some());
+
+  // A value that leaves its place, in it or behind a pointer, is whole when the place changes.
+  let e = r.edit();
+  let (inst, name) = (e.inst().take().unwrap(), e.name().take().unwrap());
+  assert!(e.inst().is_none() && e.name().is_none() && e.inst().take().is_none());
+  e.inst().insert(Inst::new(11, [12]));
+  e.name().insert("thirteen");
+  let _ = e.inst().replace(option(Some(inst)));
+  e.name().set(option(Some(name)));
+  assert_eq!(*r, *everything());
+  let e = r.edit();
+  let inst = e.inst().replace(None);
+  e.inst().set(inst);
+  assert_eq!(*r, *everything());
+
+  for clear in [
+    (|e| e.num().set(None)) as fn(&mut Edit<Maybe, Store>),
+    |e| _ = e.flag().take(),
+    |e| _ = e.pad().take(),
+    |e| e.shape().update(|_| None),
+    |e| _ = e.name().take(),
+    |e| _ = e.list().take(),
+    |e| _ = e.inst().take(),
+    |e| _ = e.expr().replace(None),
+    |e| _ = e.twice().take(),
+  ] {
+    clear(r.edit());
+  }
+  assert_eq!(*r, nothing());
+  assert!(r.as_bytes().is_some());
+  // An assignment through a `&mut` writes padding.
+  **r.edit().num() = None;
+  assert_eq!((r.num, r.as_bytes()), (None, None));
+}
+
+/// The pointers of optional values in a list are re-aimed where they are.
+#[test]
+fn optional_values_move_in_a_list() {
+  let mut r = region(Lst::<Option<Inst>>::new((None, option(Some(Inst::new(1, [1]))))));
+  let items = r.edit().items();
+  for op in 2..6u8 {
+    items.push(option(Some(Inst::new(op, [u32::from(op)]))));
+    items.insert(0, None);
+  }
+  items.swap(0, 9);
+  let last = items.remove(1);
+  items.push(last);
+  let first = items.remove(0);
+  items.at(3).set(first);
+  items.retain(|item| item.as_ref().is_none_or(|inst| inst.op != 3));
+  let ops = r.items.iter().map(|item| item.as_ref().map(|inst| (inst.op, inst.args[..].to_vec())));
+  let inst = |op: u8| Some((op, vec![u32::from(op)]));
+  let left = [None, None, None, inst(5), inst(2), inst(4), None, None];
+  assert_eq!(ops.collect::<Vec<_>>(), left);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Moving
 
@@ -1297,6 +1431,17 @@ fn a_panic_leaves_the_old_value() {
     let _ = e.entry().replace(Block::new(1, (), Boom));
   });
   assert_eq!(*f, *func());
+
+  let mut m = everything();
+  let e = m.edit();
+  fails(|| {
+    e.num().insert(Boom);
+  });
+  fails(|| {
+    e.inst().insert(Inst::new(1, Boom));
+  });
+  fails(|| e.twice().set(option(Some(option(Some(Boom))))));
+  assert_eq!(*m, *everything());
 }
 
 #[test]
@@ -1724,33 +1869,39 @@ fn a_very_deep_value_is_checked_without_recursion() {
     .unwrap();
 }
 
-/// The check keeps 64 pointees waiting in its own frame, checks the others in place within the
-/// parts of `puns::AIM_PARTS`, and stops at its limit past them: a sum whose left operand is a sum
-/// keeps every right operand waiting while it goes down the left ones. Right operands that are
-/// sums of two numbers take few parts, so 64 and 65 such sums load; 70 sums whose right operands
-/// are sums 3 deep stop.
+#[flat]
+#[derive(Debug, PartialEq)]
+struct Terms {
+  a: Expr,
+  b: Expr,
+  c: Expr,
+  next: Option<Near<Terms>>,
+}
+
+/// Any number of pointees may wait for their check: a sum whose left operand is a sum keeps its
+/// right operand waiting while the check goes down the left ones. The right ones are sums too.
 #[test]
-fn a_check_stops_where_too_many_pointees_wait() {
-  for (n, deep) in [(64, false), (65, false), (70, true)] {
-    let mut r = region(Expr::Lit(0));
-    for i in 0..n {
-      let e = r.edit();
-      let old = e.replace(Expr::Lit(0));
-      let lit = || Expr::Lit(i);
-      if deep {
-        e.set(Expr::add(old, Expr::add(Expr::add(Expr::add(lit(), lit()), lit()), lit())));
-      } else {
-        e.set(Expr::add(old, Expr::add(lit(), lit())));
-      }
-    }
-    let copy = region(&*r);
-    let loaded = Region::<Expr>::load(copy.as_bytes().unwrap());
-    if deep {
-      assert_eq!(loaded.err(), Some(nearest::Error::Invalid(nearest::puns::Error::Limit)));
-    } else {
-      assert_eq!(*loaded.unwrap(), *r);
-    }
+fn a_check_takes_any_number_of_pointees_that_wait() {
+  let mut r = region(Expr::Lit(0));
+  for i in 0..if cfg!(miri) { 100 } else { 1_000 } {
+    let e = r.edit();
+    let old = e.replace(Expr::Lit(0));
+    let lit = || Expr::Lit(i);
+    e.set(Expr::add(old, Expr::add(Expr::add(Expr::add(lit(), lit()), lit()), lit())));
   }
+  let copy = region(&*r);
+  assert_eq!(*Region::<Expr>::load(copy.as_bytes().unwrap()).unwrap(), *r);
+
+  // A type of many pointers, some of them in enums that it holds by value.
+  let neg = || Expr::neg(Expr::Lit(1));
+  let mut r = region(Terms::new(neg(), neg(), neg(), None));
+  for _ in 0..10 {
+    let e = r.edit();
+    let old = e.replace(Terms::new(neg(), neg(), neg(), None));
+    e.next().insert(old);
+  }
+  let copy = region(&*r);
+  assert_eq!(*Region::<Terms>::load(copy.as_bytes().unwrap()).unwrap(), *r);
 }
 
 #[test]

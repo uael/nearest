@@ -4,6 +4,22 @@ error: union patterns should have exactly one field
 6 | #[flat]
   | ^^^^^^^
   |
+  = note: this error originates in the derive macro `::nearest::puns::Pun` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: `..` cannot be used in union patterns
+ --> tests/compile-fail/flat_becomes_union.rs:6:1
+  |
+6 | #[flat]
+  | ^^^^^^^
+  |
+  = note: this error originates in the derive macro `::nearest::puns::Pun` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: union patterns should have exactly one field
+ --> tests/compile-fail/flat_becomes_union.rs:6:1
+  |
+6 | #[flat]
+  | ^^^^^^^
+  |
   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error: `..` cannot be used in union patterns

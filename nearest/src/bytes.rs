@@ -104,13 +104,9 @@ impl core::error::Error for Error {}
 ///   reach.
 /// - [`puns::Error::Validity`], with a position, if a value or a pointer is not valid, such as a
 ///   pointer to an address that is not aligned for its pointee.
-/// - [`puns::Error::Limit`] if the check runs out of room for the pointees that still wait, which
-///   valid bytes can cause too. It allocates nothing, and does not recurse with the depth of the
-///   data: it keeps 64 pointees, and nests the others up to [`puns::AIM_PARTS`] parts of their
-///   layouts. So this depends on the type and on the shape of the data. For `enum Expr { Lit(i64),
-///   Add(Near<Expr>, Near<Expr>) }`, it stops at a sum whose left operand is a sum, 70 deep, each
-///   with a right operand that is a sum 3 deep, and reads one 1,000 deep whose right operands are
-///   sums of two numbers.
+/// - [`puns::Error::Limit`] if the check stops at one of its bounds before it knows. It allocates
+///   nothing, and does not recurse with the depth of the data. Valid bytes can reach a bound only
+///   where more than 16 types point at one another.
 ///
 /// # Examples
 ///

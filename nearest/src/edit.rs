@@ -10,12 +10,12 @@ use core::{
 use crate::{
   Emit, Flat, Near, Offset, Slot, Storage,
   flat::{
-    AsSelf, Blank, Bump, List, Sink, aim, bring, detach, fits, fits_behind, move_elems, relocate,
-    swap, write_copy,
+    AsSelf, Blank, Bump, List, Sink, bring, detach, fits, move_elems, option, relocate,
+    some_offset, swap, write_copy,
   },
 };
 
-/// The handle of a place that holds plain data, an array, a list, a string or an optional pointer.
+/// The handle of a place that holds plain data, an array, a list, a string or an optional value.
 ///
 /// It is the [`Edit<'e, T>`](crate::Edit) of these, during the edit `'e` of a region of the storage
 /// `S`. `#[flat]` generates the handle of its own types.
@@ -29,7 +29,7 @@ use crate::{
 /// | `Near<[T], O>` | `[T]`, which it also writes if `T` is plain data | `push`, `extend`, `insert`, `remove`, `swap`, `truncate`, `retain`, `at`, `try_at` |
 /// | `Near<str, O>` | `str` | |
 /// | `[T; N]` | the array, which it also writes if `T` is plain data | `at` |
-/// | `Option<Near<T, O>>` | the `Option` | `as_mut`, `insert`, `take` |
+/// | `Option<T>` | the `Option`, which it also writes if `T` is plain data | `as_mut`, `insert`, `take` |
 ///
 /// # Panics
 ///
@@ -159,7 +159,7 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
   ///
   /// From a pinned value, `project`, which `#[flat]` generates, returns the fields of a type,
   /// [`Near::as_pin_mut`] the pointee of a pointer, [`Near::iter_pin_mut`] the elements of a list,
-  /// and `Option::as_pin_mut` what an optional pointer holds.
+  /// and `Option::as_pin_mut` what an `Option` holds.
   ///
   /// # Examples
   ///
@@ -426,7 +426,7 @@ impl<'e, T: Flat, S: Storage + 'e, H: ?Sized + Handle<'e, T, S>> Handle<'e, T, S
   }
 }
 
-/// Plain data, arrays and optional pointers read as they are.
+/// Plain data, arrays and optional values read as they are.
 impl<'e, T: AsSelf, S: Storage + 'e> Deref for Place<'e, T, S> {
   type Target = T;
   fn deref(&self) -> &T {
@@ -518,7 +518,7 @@ impl<'e, T: Flat + Copy, S: Storage + 'e> DerefMut for Plain<'_, 'e, T, S> {
 
 /// A value that left its place, during the edit `'e`.
 ///
-/// `replace`, `remove` of a list and `take` of an optional pointer return it, and `update` gives it
+/// `replace`, `remove` of a list and `take` of an optional value return it, and `update` gives it
 /// to its closure. It can only be written somewhere, once at most. In the region that it left, it
 /// moves there at the same cost whatever it points to. In another region, such as one that
 /// [`Region::new`](crate::Region::new) builds, it is copied. If it is dropped, its bytes stay in
@@ -1055,9 +1055,10 @@ impl<'e, O: Offset, S: Storage + 'e> Deref for Place<'e, Near<str, O>, S> {
   }
 }
 
-/// The operations of an optional pointer.
-impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
-  /// Returns the handle of the pointee, or `None` if there is none.
+/// The operations of an optional value.
+impl<'e, T: Flat, S: Storage + 'e> Place<'e, Option<T>, S> {
+  /// Returns the handle of the value, or `None` if there is none. For a pointer, it is that of its
+  /// pointee.
   ///
   /// # Examples
   ///
@@ -1075,11 +1076,14 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
   /// assert_eq!(r.next.as_ref().unwrap().value, 20);
   /// ```
   pub fn as_mut(&mut self) -> Option<T::Ref<'_, 'e, S>> {
-    // SAFETY: a `Some` holds a `Near<T>` at offset 0.
-    self.is_some().then(|| T::reference(unsafe { Self::field::<Near<T, O>>(self, 0) }))
+    // SAFETY: a `Some` holds a `T` at that offset.
+    self.is_some().then(|| T::reference(unsafe { Self::field::<T>(self, some_offset::<T>()) }))
   }
 
-  /// Points to a new `T` written from `value` and returns its handle, like [`Option::insert`].
+  /// Writes a `Some` whose value is written from `value` and returns the handle of that value, like
+  /// [`Option::insert`].
+  ///
+  /// For a pointer, `value` is written as a new pointee, whose handle it returns.
   ///
   /// # Examples
   ///
@@ -1093,21 +1097,14 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
   /// r.edit().next().insert(Node::new(2, None)).next().insert(Node::new(3, None));
   /// assert_eq!(r.next.as_ref().unwrap().next.as_ref().unwrap().value, 3);
   /// ```
-  pub fn insert(&mut self, value: impl Emit<T>) -> T::Ref<'_, 'e, S> {
-    fits_behind::<T, O>();
-    let (buf, at) = (self.buf(), self.position());
-    // SAFETY: `buf` is the edit's `me`; the pointee is complete before the pointer is written,
-    // and the new handle borrows this one.
-    unsafe {
-      let mut sink = Sink::new(buf);
-      let t = sink.alloc(size_of::<T>(), align_of::<T>(), 0);
-      value.emit(Blank::new(&mut sink, t));
-      sink.link::<O>(at, t);
-      T::reference(T::edit(buf, t))
-    }
+  pub fn insert(&mut self, value: impl Emit<T::Value>) -> T::Ref<'_, 'e, S> {
+    self.set(option::<T>(Some(value)));
+    // SAFETY: the place holds a `Some` now, which holds a `T` at that offset.
+    T::reference(unsafe { Self::field::<T>(self, some_offset::<T>()) })
   }
 
-  /// Takes the pointee out and leaves `None`, like [`Option::take`].
+  /// Takes the value out and leaves `None`, like [`Option::take`]. For a pointer, it takes the
+  /// pointee.
   ///
   /// # Examples
   ///
@@ -1124,14 +1121,18 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
   /// let next = r.next.as_ref().unwrap();
   /// assert_eq!((next.value, next.next.as_ref().unwrap().value), (3, 2));
   /// ```
-  pub fn take(&mut self) -> Option<Old<'e, T, S>> {
-    let (buf, at) = (self.buf(), self.position());
+  pub fn take(&mut self) -> Option<Old<'e, T::Value, S>> {
     self.is_some().then(|| {
-      // SAFETY: the place holds a pointer to a `T`, which nothing reaches once it is cleared.
+      let buf = self.buf();
+      let field = self.position() + some_offset::<T>();
+      // SAFETY: a `Some` holds a `T` at `field`, whose handle is that of the `T::Value` at `at`: in
+      // the place itself, from which it moves to fresh bytes before the place changes, or behind a
+      // pointer, where nothing reaches it once the place is `None`.
       unsafe {
-        let pointee = aim::<O, S>(buf, at);
-        Sink::new(buf).write(at, O::from_isize(0));
-        Old { buf, at: pointee, _e: PhantomData }
+        let at = Handle::place(T::edit(buf, field)).position();
+        let at = if at == field { detach::<T::Value, S>(buf, at) } else { at };
+        None::<T>.emit(Blank::new(&mut Sink::new(buf), self.position()));
+        Old { buf, at, _e: PhantomData }
       }
     })
   }

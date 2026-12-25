@@ -1,10 +1,11 @@
 error[E0080]: evaluation panicked:
               cannot pun: the source or the target holds an eager aim, whose pointee is checked with it and read without a check: a write through a `&mut` could move it away from that pointee.
+              Write the bytes and check them again with `from_bytes` or `from_head`, or write only the pointee, in `unsafe` code, with `aim_mut`.
 
     --> $CARGO/puns-$VERSION/src/lib.rs
      |
-     |     Self::require(Self::eager_mut());
-     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `nearest::puns::Plan::<[u8], nearest::Near<u32>>::TRY_MUT` failed inside this call
+     |     Self::require(Self::check_mut(Self::MUTABLE));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `nearest::puns::Plan::<[u8], nearest::Near<u32>>::TRY_MUT` failed inside this call
      |
 note: inside `puns::Plan::<[u8], Near<u32>>::require`
  --> $CARGO/puns-$VERSION/src/lib.rs

@@ -31,6 +31,7 @@ error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know
   |
   = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
 help: the trait `Pun` is conditionally implemented for `Option<T>`
  --> $CARGO/puns-$VERSION/src/std_enums.rs
   |
@@ -53,6 +54,7 @@ error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know
   |
   = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
 help: the trait `Pun` is conditionally implemented for `Option<T>`
  --> $CARGO/puns-$VERSION/src/std_enums.rs
   |
@@ -80,6 +82,8 @@ help: the following other types implement trait `Offset`
 ...
   | offsets!(i16, i32, i64);
   | ----------------------- in this macro invocation
+  = note: required for `Near<Byte, u8>` to implement `Flat`
+  = note: 1 redundant requirement hidden
   = note: required for `Option<Near<Byte, u8>>` to implement `Flat`
   = note: this error originates in the attribute macro `flat` which comes from the expansion of the macro `offsets` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -91,6 +95,7 @@ error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know
   |
   = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
 help: the trait `Pun` is conditionally implemented for `Option<T>`
  --> $CARGO/puns-$VERSION/src/std_enums.rs
   |
@@ -178,6 +183,8 @@ help: the following other types implement trait `Offset`
 ...
   | offsets!(i16, i32, i64);
   | ----------------------- in this macro invocation
+  = note: required for `Near<Byte, u8>` to implement `Flat`
+  = note: 1 redundant requirement hidden
   = note: required for `Option<Near<Byte, u8>>` to implement `Flat`
 note: required for `ByteInit<impl ::nearest::Emit<<Option<Near<Byte, u8>> as ::nearest::Flat>::Value>>` to implement `Emit<Byte>`
  --> tests/compile-fail/near_width_not_an_offset.rs:4:1
@@ -194,6 +201,7 @@ error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know
   |
   = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
 help: the trait `Pun` is conditionally implemented for `Option<T>`
  --> $CARGO/puns-$VERSION/src/std_enums.rs
   |
@@ -201,159 +209,6 @@ help: the trait `Pun` is conditionally implemented for `Option<T>`
   | ^^^^^^^^^^^^^^^---^^^^^^^^^^^^^^^^^^^
   |                |
   |                unsatisfied requirement introduced here: `Near<Byte, u8>: Pun`
-
-error[E0277]: the trait bound `u8: Offset` is not satisfied
- --> tests/compile-fail/near_width_not_an_offset.rs:5:21
-  |
-4 | #[flat]
-  | ------- in this attribute macro expansion
-5 | struct Byte { next: Option<Near<Byte, u8>> }
-  |                     ^^^^^^ the trait `Offset` is not implemented for `u8`
-  |
-help: the following other types implement trait `Offset`
- --> src/near.rs
-  |
-  |     unsafe impl Offset for $t {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
-  |     |
-  |     `i16`
-  |     `i32`
-  |     `i64`
-...
-  | offsets!(i16, i32, i64);
-  | ----------------------- in this macro invocation
-  = note: required for `Option<Near<Byte, u8>>` to implement `Flat`
-note: required by a bound in `emit`
- --> src/flat.rs
-  |
-  | pub trait Emit<T: Flat> {
-  |                   ^^^^ required by this bound in `Emit::emit`
-  |   /// Writes the value, by giving `slot` to the `emit` of another builder.
-  |   fn emit<S: Slot<T>>(self, slot: S) -> S::Written;
-  = note: this error originates in the attribute macro `flat` which comes from the expansion of the macro `offsets` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
- --> tests/compile-fail/near_width_not_an_offset.rs:5:21
-  |
-5 | struct Byte { next: Option<Near<Byte, u8>> }
-  |                     ^^^^^^^^^^^^^^^^^^^^^^ not a `Pun` type
-  |
-  = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
-  = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
-help: the trait `Pun` is conditionally implemented for `Option<T>`
- --> $CARGO/puns-$VERSION/src/std_enums.rs
-  |
-  | unsafe impl<T: Pun> Pun for Option<T> {
-  | ^^^^^^^^^^^^^^^---^^^^^^^^^^^^^^^^^^^
-  |                |
-  |                unsatisfied requirement introduced here: `Near<Byte, u8>: Pun`
-note: required by a bound in `nearest::Flat::wrap`
- --> src/flat.rs
-  |
-  | pub unsafe trait Flat: Pun + Sized + 'static {
-  |                        ^^^ required by this bound in `Flat::wrap`
-...
-  |   fn wrap(value: impl Emit<Self::Value>) -> impl Emit<Self>;
-  |
-
-error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
- --> tests/compile-fail/near_width_not_an_offset.rs:5:21
-  |
-4 | #[flat]
-  | ------- in this attribute macro expansion
-5 | struct Byte { next: Option<Near<Byte, u8>> }
-  |                     ^^^^^^ not a `Pun` type
-  |
-  = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
-  = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
-help: the trait `Pun` is conditionally implemented for `Option<T>`
- --> $CARGO/puns-$VERSION/src/std_enums.rs
-  |
-  | unsafe impl<T: Pun> Pun for Option<T> {
-  | ^^^^^^^^^^^^^^^---^^^^^^^^^^^^^^^^^^^
-  |                |
-  |                unsatisfied requirement introduced here: `Near<Byte, u8>: Pun`
-note: required by a bound in `nearest::Flat::REACH`
- --> src/flat.rs
-  |
-  | pub unsafe trait Flat: Pun + Sized + 'static {
-  |                        ^^^ required by this bound in `Flat::REACH`
-...
-  |   const REACH: u64 = u64::MAX;
-  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: the trait bound `u8: Offset` is not satisfied
- --> tests/compile-fail/near_width_not_an_offset.rs:5:21
-  |
-4 | #[flat]
-  | ------- in this attribute macro expansion
-5 | struct Byte { next: Option<Near<Byte, u8>> }
-  |                     ^^^^^^ the trait `Offset` is not implemented for `u8`
-  |
-help: the following other types implement trait `Offset`
- --> src/near.rs
-  |
-  |     unsafe impl Offset for $t {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
-  |     |
-  |     `i16`
-  |     `i32`
-  |     `i64`
-...
-  | offsets!(i16, i32, i64);
-  | ----------------------- in this macro invocation
-  = note: required for `Option<Near<Byte, u8>>` to implement `Flat`
-  = note: this error originates in the attribute macro `flat` which comes from the expansion of the macro `offsets` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
- --> tests/compile-fail/near_width_not_an_offset.rs:4:1
-  |
-4 | #[flat]
-  | ^^^^^^^ not a `Pun` type
-  |
-  = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
-  = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
-help: the trait `Pun` is conditionally implemented for `Option<T>`
- --> $CARGO/puns-$VERSION/src/std_enums.rs
-  |
-  | unsafe impl<T: Pun> Pun for Option<T> {
-  | ^^^^^^^^^^^^^^^---^^^^^^^^^^^^^^^^^^^
-  |                |
-  |                unsatisfied requirement introduced here: `Near<Byte, u8>: Pun`
-note: required by a bound in `nearest::Flat::store`
- --> src/flat.rs
-  |
-  | pub unsafe trait Flat: Pun + Sized + 'static {
-  |                        ^^^ required by this bound in `Flat::store`
-...
-  |   unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize);
-  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
- --> tests/compile-fail/near_width_not_an_offset.rs:5:21
-  |
-4 | #[flat]
-  | ------- in this attribute macro expansion
-5 | struct Byte { next: Option<Near<Byte, u8>> }
-  |                     ^^^^^^ not a `Pun` type
-  |
-  = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
-  = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
-help: the trait `Pun` is conditionally implemented for `Option<T>`
- --> $CARGO/puns-$VERSION/src/std_enums.rs
-  |
-  | unsafe impl<T: Pun> Pun for Option<T> {
-  | ^^^^^^^^^^^^^^^---^^^^^^^^^^^^^^^^^^^
-  |                |
-  |                unsatisfied requirement introduced here: `Near<Byte, u8>: Pun`
-note: required by a bound in `nearest::Flat::shift`
- --> src/flat.rs
-  |
-  | pub unsafe trait Flat: Pun + Sized + 'static {
-  |                        ^^^ required by this bound in `Flat::shift`
-...
-  |   unsafe fn shift(base: *mut u8, at: usize, d: isize);
-  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `u8: Offset` is not satisfied
  --> tests/compile-fail/near_width_not_an_offset.rs:4:1
@@ -383,6 +238,56 @@ note: required by a bound in `Near`
 error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
  --> tests/compile-fail/near_width_not_an_offset.rs:5:21
   |
+5 | struct Byte { next: Option<Near<Byte, u8>> }
+  |                     ^^^^^^^^^^^^^^^^^^^^^^ not a `Pun` type
+  |
+  = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
+  = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
+help: the trait `Pun` is conditionally implemented for `Option<T>`
+ --> $CARGO/puns-$VERSION/src/std_enums.rs
+  |
+  | unsafe impl<T: Pun> Pun for Option<T> {
+  | ^^^^^^^^^^^^^^^---^^^^^^^^^^^^^^^^^^^
+  |                |
+  |                unsatisfied requirement introduced here: `Near<Byte, u8>: Pun`
+note: required by a bound in `nearest::Flat::wrap`
+ --> src/flat.rs
+  |
+  | pub unsafe trait Flat: Pun + Sized + 'static {
+  |                        ^^^ required by this bound in `Flat::wrap`
+...
+  |   fn wrap(value: impl Emit<Self::Value>) -> impl Emit<Self>;
+  |
+
+error[E0277]: the trait bound `u8: Offset` is not satisfied
+ --> tests/compile-fail/near_width_not_an_offset.rs:5:21
+  |
+5 | struct Byte { next: Option<Near<Byte, u8>> }
+  |                     ^^^^^^^^^^^^^^^^^^^^^^ the trait `Offset` is not implemented for `u8`
+  |
+help: the following other types implement trait `Offset`
+ --> src/near.rs
+  |
+  |     unsafe impl Offset for $t {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     |
+  |     `i16`
+  |     `i32`
+  |     `i64`
+...
+  | offsets!(i16, i32, i64);
+  | ----------------------- in this macro invocation
+note: required by a bound in `Near`
+ --> src/near.rs
+  |
+  | pub struct Near<T: ?Sized, O: Offset = i32> {
+  |                               ^^^^^^ required by this bound in `Near`
+  = note: this error originates in the macro `offsets` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
+ --> tests/compile-fail/near_width_not_an_offset.rs:5:21
+  |
 4 | #[flat]
   | ------- in this attribute macro expansion
 5 | struct Byte { next: Option<Near<Byte, u8>> }
@@ -390,6 +295,86 @@ error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know
   |
   = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
+help: the trait `Pun` is conditionally implemented for `Option<T>`
+ --> $CARGO/puns-$VERSION/src/std_enums.rs
+  |
+  | unsafe impl<T: Pun> Pun for Option<T> {
+  | ^^^^^^^^^^^^^^^---^^^^^^^^^^^^^^^^^^^
+  |                |
+  |                unsatisfied requirement introduced here: `Near<Byte, u8>: Pun`
+note: required by a bound in `nearest::Flat::REACH`
+ --> src/flat.rs
+  |
+  | pub unsafe trait Flat: Pun + Sized + 'static {
+  |                        ^^^ required by this bound in `Flat::REACH`
+...
+  |   const REACH: u64 = u64::MAX;
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
+ --> tests/compile-fail/near_width_not_an_offset.rs:4:1
+  |
+4 | #[flat]
+  | ^^^^^^^ not a `Pun` type
+  |
+  = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
+  = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
+help: the trait `Pun` is conditionally implemented for `Option<T>`
+ --> $CARGO/puns-$VERSION/src/std_enums.rs
+  |
+  | unsafe impl<T: Pun> Pun for Option<T> {
+  | ^^^^^^^^^^^^^^^---^^^^^^^^^^^^^^^^^^^
+  |                |
+  |                unsatisfied requirement introduced here: `Near<Byte, u8>: Pun`
+note: required by a bound in `nearest::Flat::store`
+ --> src/flat.rs
+  |
+  | pub unsafe trait Flat: Pun + Sized + 'static {
+  |                        ^^^ required by this bound in `Flat::store`
+...
+  |   unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize);
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
+ --> tests/compile-fail/near_width_not_an_offset.rs:5:21
+  |
+4 | #[flat]
+  | ------- in this attribute macro expansion
+5 | struct Byte { next: Option<Near<Byte, u8>> }
+  |                     ^^^^^^ not a `Pun` type
+  |
+  = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
+  = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
+help: the trait `Pun` is conditionally implemented for `Option<T>`
+ --> $CARGO/puns-$VERSION/src/std_enums.rs
+  |
+  | unsafe impl<T: Pun> Pun for Option<T> {
+  | ^^^^^^^^^^^^^^^---^^^^^^^^^^^^^^^^^^^
+  |                |
+  |                unsatisfied requirement introduced here: `Near<Byte, u8>: Pun`
+note: required by a bound in `nearest::Flat::shift`
+ --> src/flat.rs
+  |
+  | pub unsafe trait Flat: Pun + Sized + 'static {
+  |                        ^^^ required by this bound in `Flat::shift`
+...
+  |   unsafe fn shift(base: *mut u8, at: usize, d: isize);
+  = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Option<Near<Byte, u8>>` is not a `Pun` type: `puns` does not know its layout and its valid values
+ --> tests/compile-fail/near_width_not_an_offset.rs:5:21
+  |
+4 | #[flat]
+  | ------- in this attribute macro expansion
+5 | struct Byte { next: Option<Near<Byte, u8>> }
+  |                     ^^^^^^ not a `Pun` type
+  |
+  = help: the trait `Pun` is not implemented for `Option<Near<Byte, u8>>`
+  = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
 help: the trait `Pun` is conditionally implemented for `Option<T>`
  --> $CARGO/puns-$VERSION/src/std_enums.rs
   |
@@ -405,36 +390,6 @@ note: required by a bound in `nearest::Flat::reference`
 ...
   |   fn reference<'a, 'e: 'a, S: Storage + 'e>(
   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: the trait bound `u8: Offset` is not satisfied
- --> tests/compile-fail/near_width_not_an_offset.rs:5:21
-  |
-4 | #[flat]
-  | ------- in this attribute macro expansion
-5 | struct Byte { next: Option<Near<Byte, u8>> }
-  |                     ^^^^^^ the trait `Offset` is not implemented for `u8`
-  |
-help: the following other types implement trait `Offset`
- --> src/near.rs
-  |
-  |     unsafe impl Offset for $t {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
-  |     |
-  |     `i16`
-  |     `i32`
-  |     `i64`
-...
-  | offsets!(i16, i32, i64);
-  | ----------------------- in this macro invocation
-  = note: required for `Option<Near<Byte, u8>>` to implement `Flat`
-note: required by a bound in `Place::<'e, T, S>::field`
- --> src/edit.rs
-  |
-  | impl<'e, T, S: Storage + 'e> Place<'e, T, S> {
-...
-  |   pub unsafe fn field<U: Flat>(this: &mut Self, off: usize) -> &mut U::Edit<'e, S> {
-  |                          ^^^^ required by this bound in `Place::<'e, T, S>::field`
-  = note: this error originates in the attribute macro `flat` which comes from the expansion of the macro `offsets` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `u8: Offset` is not satisfied
  --> tests/compile-fail/near_width_not_an_offset.rs:4:1

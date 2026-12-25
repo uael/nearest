@@ -50,24 +50,18 @@ fn an_edited_region_serializes_as_its_compact_copy() {
 
 #[flat]
 #[derive(Debug, PartialEq)]
-enum Expr {
-  Lit(i64),
-  Add(Near<Expr>, Near<Expr>),
+struct Digit {
+  #[pun(valid(..10))]
+  value: u8,
 }
 
-/// Bytes that no loader accepts are not written: the check of a copy of 70 nested sums, each with
-/// a right operand that is a sum 3 deep, stops at its limit (see `view`).
+/// Bytes that no loader accepts are not written, such as those of a value that breaks a rule of its
+/// type.
 #[test]
 fn a_region_whose_copy_does_not_load_is_an_error() {
-  let mut r = Region::new(Expr::Lit(0));
-  for i in 0..70 {
-    let e = r.edit();
-    let old = e.replace(Expr::Lit(0));
-    let lit = || Expr::Lit(i);
-    e.set(Expr::add(old, Expr::add(Expr::add(Expr::add(lit(), lit()), lit()), lit())));
-  }
-  let error = nearest::Error::Invalid(nearest::puns::Error::Limit).to_string();
-  assert_ser_tokens_error(&r, &[], &error);
+  let validity = nearest::puns::Error::Validity { at: 0 };
+  let error = nearest::Error::Invalid(validity).to_string();
+  assert_ser_tokens_error(&Region::new(Digit::new(10)), &[], &error);
 }
 
 #[test]

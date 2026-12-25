@@ -208,7 +208,7 @@ pub use storage::{Buf, Storage, Word};
 /// | a `#[flat]` struct | generated | one for each field, which returns the handle of the field |
 /// | a `#[flat]` enum `X` | generated | `as_mut`, if a variant has fields, which returns the handles of the fields as an `XMut` |
 /// | `Near<T>` | the handle of the `T` | |
-/// | plain data, `[T; N]`, `Near<[T]>`, `Near<str>`, `Option<Near<T>>` | [`Place`] | listed on its page |
+/// | plain data, `[T; N]`, `Near<[T]>`, `Near<str>`, `Option<T>` | [`Place`] | listed on its page |
 ///
 /// Every handle also has `set`, `replace` and `update`, and every one but a [`Plain`] has `pin`:
 /// [`Place`] documents them. A handle dereferences to the value, mutably if the value is plain data
@@ -281,7 +281,7 @@ pub type Edit<
 #[doc(hidden)]
 pub mod __private {
   use crate::Storage;
-  pub use crate::flat::{Blank, Bump, Sink, byte_tag, fits, numbered, reach, variant_offset};
+  pub use crate::flat::{Blank, Bump, Sink, copy_tag, fits, reach, variant_offset, write_tag};
 
   /// Names the type of the field `K` of the variant `I` of a `#[flat]` type. A struct is the
   /// variant 0.

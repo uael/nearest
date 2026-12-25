@@ -6,6 +6,7 @@ error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and 
   |
   = help: the trait `Scalar` is not implemented for `String`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
   = help: the following other types implement trait `Scalar`:
             ()
             PhantomData<T>
@@ -57,7 +58,7 @@ error[E0277]: a region cannot store `String`
             Near<T, O>
             Near<[T], O>
             Near<str, O>
-            Option<Near<T, O>>
+            Option<T>
             S
             [T; N]
             bool
@@ -72,6 +73,7 @@ error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and 
   |
   = help: the trait `Scalar` is not implemented for `String`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
   = help: the following other types implement trait `Scalar`:
             ()
             PhantomData<T>
@@ -100,7 +102,7 @@ error[E0277]: a region cannot store `String`
             Near<T, O>
             Near<[T], O>
             Near<str, O>
-            Option<Near<T, O>>
+            Option<T>
             S
             [T; N]
             bool
@@ -117,6 +119,7 @@ error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and 
   |
   = help: the trait `Scalar` is not implemented for `String`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
   = help: the following other types implement trait `Scalar`:
             ()
             PhantomData<T>
@@ -145,6 +148,7 @@ error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and 
   |
   = help: the trait `Scalar` is not implemented for `String`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
   = help: the following other types implement trait `Scalar`:
             ()
             PhantomData<T>
@@ -175,6 +179,7 @@ error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and 
   |
   = help: the trait `Scalar` is not implemented for `String`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
   = help: the following other types implement trait `Scalar`:
             ()
             PhantomData<T>
@@ -205,6 +210,7 @@ error[E0277]: `String` is not a `Pun` type: `puns` does not know its layout and 
   |
   = help: the trait `Scalar` is not implemented for `String`
   = note: a struct, an enum or a union is one with `#[derive(Pun)]`, a scalar with `Scalar`
+  = note: in place of a type of another crate, declare its bytes, such as `[u8; 4]` for an `Ipv4Addr`
   = help: the following other types implement trait `Scalar`:
             ()
             PhantomData<T>
@@ -241,7 +247,7 @@ error[E0277]: a region cannot store `String`
             Near<T, O>
             Near<[T], O>
             Near<str, O>
-            Option<Near<T, O>>
+            Option<T>
             S
             [T; N]
             bool
