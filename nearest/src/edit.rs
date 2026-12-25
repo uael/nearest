@@ -201,8 +201,8 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
   /// assert_eq!(r.next.as_ref().map(|next| &*next.name), Some("g"));
   /// ```
   // The old bytes wait on the stack and come back if writing unwinds. They are copied as bytes into
-  // `old`, which does not move until they are back: a `MaybeUninit<T>` that moves loses those of the
-  // padding.
+  // `old`, which does not move until they are back: a `MaybeUninit<T>` that moves loses those of
+  // the padding.
   pub fn set(&mut self, value: impl Emit<T>) {
     /// Puts the old bytes back.
     struct Restore<T, S: Storage> {
@@ -367,8 +367,8 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
 /// ```
 /// use nearest::{Edit, Emit, Flat, Handle, Near, Region, flat, option};
 ///
-/// /// Writes `value` over the place, whatever it holds. `T::Value` is what the handle writes: for a
-/// /// pointer that of its pointee, and for every other type the type itself.
+/// /// Writes `value` over the place, whatever it holds. `T::Value` is what the handle writes: for
+/// /// a pointer that of its pointee, and for every other type the type itself.
 /// fn reset<T: Flat>(place: &mut Edit<'_, T>, value: impl Emit<T::Value>) {
 ///   place.set(value);
 /// }
@@ -574,10 +574,10 @@ unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
 
 /// The operations of a list.
 ///
-/// A full list grows where it is if nothing stands after it in the region, as when one list is built
-/// at a time. Any other one moves to a new block with twice the room, for at least 4 elements, and
-/// its old block stays in the region until you compact it. The other operations move elements within
-/// the block.
+/// A full list grows where it is if nothing stands after it in the region, as when one list is
+/// built at a time. Any other one moves to a new block with twice the room, for at least 4
+/// elements, and its old block stays in the region until you compact it. The other operations move
+/// elements within the block.
 impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
   /// The buffer, and the list as it is now.
   fn list(&self) -> (*mut Bump<S>, List<O>) {
@@ -892,8 +892,9 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e, E: Emit<T>> Extend<E> for Place<'e
     let items = items.into_iter();
     let (buf, mut list) = self.list();
     // SAFETY: `buf` is the edit's `me`, and `list` the list the handle points to. The pointer and
-    // the length are written once every element is: until then they are those of the old list, whose
-    // elements stay where they are. Only the capacity is written before, once the block has it.
+    // the length are written once every element is: until then they are those of the old list,
+    // whose elements stay where they are. Only the capacity is written before, once the block has
+    // it.
     unsafe {
       let mut sink = Sink::new(buf);
       list.reserve::<T, S>(&mut sink, items.size_hint().0);

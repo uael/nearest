@@ -485,9 +485,9 @@ mod shadowed_primitives {
 // -------------------------------------------------------------------------------------------------
 // The types of the fields
 
-/// The same tokens can name another type where they stand again: here by a name that `#[flat]` gives
-/// to an item too, which a macro takes from `Self`. A field is moved as what it is in the type, a
-/// pointer that is re-aimed.
+/// The same tokens can name another type where they stand again: here by a name that `#[flat]`
+/// gives to an item too, which a macro takes from `Self`. A field is moved as what it is in the
+/// type, a pointer that is re-aimed.
 #[test]
 fn a_field_is_moved_as_the_type_that_it_has() {
   type Number = NonZero<u32>;

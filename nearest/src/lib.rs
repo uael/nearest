@@ -1,5 +1,5 @@
-// The README is the crate page. Its links lead to docs.rs, and rustdoc keeps the first definition of
-// a link, so these, before it, lead to the items of this build.
+// The README is the crate page. Its links lead to docs.rs, and rustdoc keeps the first definition
+// of a link, so these, before it, lead to the items of this build.
 //! [Region]: Region
 //! [Near]: Near
 //! [Edit]: Edit
@@ -63,9 +63,9 @@ pub use near::{Near, Offset};
 /// `None`, or what [`option`] returns. `XInit { name: "f", blocks: () }` takes the same as
 /// `X::new("f", ())`, in any order.
 ///
-/// `#[flat(rename = "name")]` gives a constructor another name. A struct needs it to have a `new` of
-/// its own, and a variant when another one would have the same constructor. `#[flat(into)]` makes the
-/// parameter of a field of plain data an `impl Into` of its type:
+/// `#[flat(rename = "name")]` gives a constructor another name. A struct needs it to have a `new`
+/// of its own, and a variant when another one would have the same constructor. `#[flat(into)]`
+/// makes the parameter of a field of plain data an `impl Into` of its type:
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -283,7 +283,8 @@ pub mod __private {
   use crate::Storage;
   pub use crate::flat::{Bump, Sink, byte_tag, fits, numbered, reach, variant_offset};
 
-  /// Names the type of the field `K` of the variant `I` of a `#[flat]` type. A struct is the variant 0.
+  /// Names the type of the field `K` of the variant `I` of a `#[flat]` type. A struct is the
+  /// variant 0.
   pub trait Field<const I: usize, const K: usize> {
     /// The type, as it is written in the type.
     type Type;

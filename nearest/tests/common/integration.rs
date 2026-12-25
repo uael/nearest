@@ -1492,9 +1492,10 @@ fn builders_write_the_compact_image() {
 
 /// Every image with one byte changed, or cut, or longer, is either rejected or read in full as a
 /// value that shows the same and whose copy is no longer than those bytes: its pointees form a tree
-/// in them, so a corruption is never read as more than its bytes, nor out of them (Miri). Which corruptions are accepted depends on the bytes of
-/// the target (its widths, its alignment), so only that both outcomes happen is asserted: the
-/// image itself is accepted, a cut one rejected. Under Miri every 127th byte is changed.
+/// in them, so a corruption is never read as more than its bytes, nor out of them (Miri). Which
+/// corruptions are accepted depends on the bytes of the target (its widths, its alignment), so only
+/// that both outcomes happen is asserted: the image itself is accepted, a cut one rejected. Under
+/// Miri every 127th byte is changed.
 #[test]
 fn small_corruptions_are_rejected_or_harmless() {
   let image = rec().as_bytes().unwrap().to_vec();
@@ -1807,10 +1808,16 @@ fn a_region_built_in_one_pass_is_as_its_copy() {
     assert_eq!(r.as_bytes(), known.as_bytes(), "{n} blocks");
     assert_eq!(*Region::<Unit>::load(r.as_bytes().unwrap()).unwrap(), *known);
   }
+  // What stands after the list is aligned to a single byte, so it can move by any distance.
+  for n in lengths() {
+    let [r, known]: [Region<Near<[Near<u8>]>>; 2] =
+      [false, true].map(|known| region(list(known, (0..n).map(|i| Near::new(i as u8)))));
+    assert_eq!(r.as_bytes(), known.as_bytes(), "{n} bytes");
+  }
 }
 
-/// A value without pointers leaves nothing where it was, also one with padding. So a list that takes
-/// one in grows where it is, as with a new one.
+/// A value without pointers leaves nothing where it was, also one with padding. So a list that
+/// takes one in grows where it is, as with a new one.
 #[test]
 fn a_list_that_grows_takes_padded_values_that_move() {
   #[flat]
@@ -2813,8 +2820,8 @@ fn a_region_is_aligned_to_8() {
   assert_eq!(nearest::view::<Lst<Word>>(copy.as_bytes().unwrap()).map(|l| l.items.len()), Ok(9));
 }
 
-/// `view` checks the addresses at which the bytes are: here a pointer at 4 modulo 8, to a `Word` at a
-/// multiple of 8. In a region the pointer is at a multiple of 8, and the `Word` is not.
+/// `view` checks the addresses at which the bytes are: here a pointer at 4 modulo 8, to a `Word` at
+/// a multiple of 8. In a region the pointer is at a multiple of 8, and the `Word` is not.
 #[test]
 fn view_checks_addresses() {
   #[repr(align(8))]

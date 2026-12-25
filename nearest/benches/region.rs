@@ -64,6 +64,33 @@ fn func(blocks: u32, insts: u32) -> Region<Func> {
   ))
 }
 
+/// The function that `func` makes, in `Vec`s.
+mod vecs {
+  #[derive(Clone)]
+  pub struct Func {
+    pub name: String,
+    pub blocks: Vec<Block>,
+  }
+
+  #[derive(Clone)]
+  pub struct Block {
+    pub id: u32,
+    pub insts: Vec<Inst>,
+  }
+
+  #[derive(Clone)]
+  pub struct Inst {
+    pub op: u8,
+    pub args: Vec<u32>,
+  }
+
+  pub fn func(blocks: u32, insts: u32) -> Func {
+    let inst = |i| Inst { op: i as u8, args: vec![i, i + 1, i + 2] };
+    let block = |id| Block { id, insts: (0..insts).map(inst).collect() };
+    Func { name: "bench".into(), blocks: (0..blocks).map(block).collect() }
+  }
+}
+
 /// A left-leaning sum of `depth` additions, built by wrapping the root.
 fn expr(depth: u32) -> Region<Expr> {
   let mut r = Region::new(Expr::Lit(1));
@@ -75,12 +102,59 @@ fn expr(depth: u32) -> Region<Expr> {
   Region::new(&*r)
 }
 
+/// What one costs beside the other, for a function of 10,000 instructions with three arguments each.
+/// The README has a table of it.
+fn beside_vecs(c: &mut Criterion) {
+  let mut near = func(100, 100);
+  let mut vecs = vecs::func(100, 100);
+  assert_eq!((&*near.name, near.blocks[1].id), (&*vecs.name, vecs.blocks[1].id));
+  let image = near.as_bytes().unwrap().to_vec();
+  let mut g = c.benchmark_group("beside vecs");
+  g.bench_function("build", |b| b.iter(|| func(black_box(100), 100)));
+  g.bench_function("build, vecs", |b| b.iter(|| vecs::func(black_box(100), 100)));
+  g.bench_function("clone", |b| b.iter(|| black_box(&near).clone()));
+  g.bench_function("clone, vecs", |b| b.iter(|| black_box(&vecs).clone()));
+  g.bench_function("read", |b| {
+    b.iter(|| {
+      let insts = black_box(&near).blocks.iter().flat_map(|b| b.insts.iter());
+      insts.map(|i| i.args.iter().map(|&a| u64::from(a)).sum::<u64>()).sum::<u64>()
+    });
+  });
+  g.bench_function("read, vecs", |b| {
+    b.iter(|| {
+      let insts = black_box(&vecs).blocks.iter().flat_map(|b| b.insts.iter());
+      insts.map(|i| i.args.iter().map(|&a| u64::from(a)).sum::<u64>()).sum::<u64>()
+    });
+  });
+  g.bench_function("change", |b| {
+    b.iter(|| {
+      for block in black_box(&mut near).edit().blocks().pin().iter_pin_mut() {
+        for inst in block.project().insts.iter_pin_mut() {
+          let mut op = inst.project().op;
+          *op = op.wrapping_add(1);
+        }
+      }
+    });
+  });
+  g.bench_function("change, vecs", |b| {
+    b.iter(|| {
+      for inst in black_box(&mut vecs).blocks.iter_mut().flat_map(|b| &mut b.insts) {
+        inst.op = inst.op.wrapping_add(1);
+      }
+    });
+  });
+  g.bench_function("compact", |b| b.iter(|| Region::new(&**black_box(&near))));
+  g.bench_function("load", |b| {
+    b.iter(|| Region::<Func>::from_bytes(black_box(&image)).unwrap());
+  });
+  g.finish();
+}
+
 fn build(c: &mut Criterion) {
   let mut g = c.benchmark_group("build");
   g.bench_function("list 100k u32", |b| {
     b.iter(|| Region::new(Inst::new(0, Near::from_iter(0..black_box(100_000u32)))));
   });
-  g.bench_function("func 100 blocks x 100 insts", |b| b.iter(|| func(black_box(100), 100)));
   g.bench_function("10k small blocks", |b| {
     b.iter(|| {
       Region::new(Func::new(
@@ -93,19 +167,8 @@ fn build(c: &mut Criterion) {
 }
 
 fn read(c: &mut Criterion) {
-  let f = func(100, 100);
   let e = expr(1000);
   let mut g = c.benchmark_group("read");
-  g.bench_function("sum all args", |b| {
-    b.iter(|| {
-      black_box(&f)
-        .blocks
-        .iter()
-        .flat_map(|b| b.insts.iter())
-        .map(|i| i.args.iter().map(|&a| u64::from(a)).sum::<u64>())
-        .sum::<u64>()
-    });
-  });
   g.bench_function("eval expr depth 1000", |b| {
     fn eval(e: &Expr) -> i64 {
       match e {
@@ -118,11 +181,9 @@ fn read(c: &mut Criterion) {
   g.finish();
 }
 
-fn clone_and_compact(c: &mut Criterion) {
+fn compact(c: &mut Criterion) {
   let mut f = func(100, 100);
   let mut g = c.benchmark_group("copy");
-  g.bench_function("clone", |b| b.iter(|| black_box(&f).clone()));
-  g.bench_function("compact", |b| b.iter(|| Region::new(&**black_box(&f))));
   reverse(&mut f);
   g.bench_function("compact after edit", |b| b.iter(|| Region::new(&**black_box(&f))));
   g.finish();
@@ -209,11 +270,7 @@ fn edit(c: &mut Criterion) {
 
 fn bytes(c: &mut Criterion) {
   let f = func(100, 100);
-  let image = f.as_bytes().unwrap().to_vec();
   let mut g = c.benchmark_group("bytes");
-  g.bench_function("from_bytes 100 blocks x 100 insts", |b| {
-    b.iter(|| Region::<Func>::from_bytes(black_box(&image)).unwrap());
-  });
   // The region's own buffer is 8-aligned.
   let aligned = f.as_bytes().unwrap();
   g.bench_function("view 100 blocks x 100 insts", |b| {
@@ -238,5 +295,5 @@ fn bytes(c: &mut Criterion) {
   g.finish();
 }
 
-criterion_group!(benches, build, read, clone_and_compact, edit, bytes);
+criterion_group!(benches, beside_vecs, build, read, compact, edit, bytes);
 criterion_main!(benches);
