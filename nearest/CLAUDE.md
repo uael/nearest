@@ -447,10 +447,12 @@ with the storage last, so a region that a storage holds has its `Bump` at anothe
 an `Old` knows its region. `me` is a `*const`, so a region is covariant in its storage
 (`tests/compile-pass/baseline.rs`).
 
-An allocation below `cap` calls nothing. Past it, the cold `Bump::extend` makes `cap` the largest of
-the need, twice the old `cap` and 64, but at most `max` and what the storage holds. It asks the
-storage only when that holds less than the need, first for the larger number, then for the need
-alone. So nothing moves in the room that `reserve` made.
+An allocation below `cap` calls nothing. Past it, the cold `Bump::extend` asks the storage for more
+only when that holds less than the need, so nothing moves in the room that `reserve` made. It asks
+for twice what the storage holds and at least 64 bytes first, then for the need alone. It zeroes as
+many bytes again as stand below `cap`, from 64 to `STEP`, or more if the allocation needs them: a
+block of twice the size may never be used to its end, and what is zeroed long before it is written
+has left the cache.
 
 So any storage that keeps its contract is sound. A region reads only below `len`, where it wrote
 every byte but the padding that a `&mut` of the user overwrote, and the bytes are its own. They are

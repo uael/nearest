@@ -257,8 +257,28 @@ fn a_region_is_built_in_one_block() {
   assert_eq!(r.as_bytes(), region(&*r).as_bytes());
 }
 
-/// A clone asks for one block, with the room that the region had for its next edits and not the
-/// room of `reserve`, and zeroes that room when an edit uses it, as the region does.
+/// A region zeroes its storage as it uses it, and little ahead, so that a large one stays untouched
+/// after the bytes in use.
+#[test]
+fn a_region_leaves_the_storage_that_it_does_not_use() {
+  let mut words = vec![MaybeUninit::<nearest::Word>::uninit(); 4096];
+  // SAFETY: the words are of the vector, and of any bytes.
+  unsafe { words.as_mut_ptr().write_bytes(0xff, words.len()) };
+  let used = {
+    let items = Near::from_iter((0..=255).cycle().take(10_000));
+    let mut r = nearest::Region::new_in(Lst::<u8>::new(items), &mut words[..]);
+    r.edit().items().push(1);
+    r.byte_len().div_ceil(size_of::<nearest::Word>())
+  };
+  // SAFETY: each word has eight bytes, which were all written above.
+  let untouched =
+    |word: &MaybeUninit<nearest::Word>| unsafe { *word.as_ptr().cast::<u64>() } == u64::MAX;
+  let left = words.iter().rev().take_while(|&word| untouched(word)).count();
+  assert!(left + 512 >= words.len() - used, "{left} words left, {used} used");
+}
+
+/// A clone asks for one block, with the bytes that the region zeroed for its next edits and not the
+/// room of `reserve`, and zeroes its own when an edit uses them, as the region does.
 #[test]
 fn a_clone_leaves_the_reserved_room() {
   let asked = Asked::default();
