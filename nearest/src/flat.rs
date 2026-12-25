@@ -1191,8 +1191,12 @@ unsafe impl<T: Flat, O: Offset, I: IntoIterator<Item: Emit<T>>> Emit<Near<[T], O
 // SAFETY: as for `Seq`.
 unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> for [E; N] {
   unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize) {
-    // SAFETY: forwarded.
-    unsafe { Emit::<Near<[T], O>>::emit(Seq(self), sink, at) }
+    let mut list = List::<O>::new::<T, _>(sink, N);
+    // SAFETY: a new block with room for each element.
+    unsafe {
+      list.fill(sink, self.into_iter());
+      list.finish(sink, at);
+    }
   }
 }
 
@@ -1376,37 +1380,33 @@ impl<O: Offset> List<O> {
     sink: &mut Sink<S>,
     mut items: impl Iterator<Item: Emit<T>>,
   ) {
+    let tail = self.tail::<T, _>(sink);
+    // SAFETY: per the caller; the items wrote what stands after the list.
+    unsafe {
+      self.fill(sink, items.by_ref());
+      if self.len == self.cap
+        && let Some(item) = items.next()
+      {
+        self.outgrow(sink, item, items, tail);
+      }
+    }
+  }
+
+  /// The rest of [`extend`](Self::extend), once the list is full and has one more `item`. It stands
+  /// apart, so that a list whose iterator knows its length runs none of it.
+  ///
+  /// # Safety
+  /// As for [`reserve`](Self::reserve), and `tail` is what stands after the list.
+  unsafe fn outgrow<T: Flat, S: Storage, E: Emit<T>>(
+    &mut self,
+    sink: &mut Sink<S>,
+    mut item: E,
+    mut items: impl Iterator<Item = E>,
+    mut tail: Option<Tail>,
+  ) {
     // The room that the list keeps: what it had before, or what its last move made.
     let mut cap = self.cap;
-    let mut tail = self.tail::<T, _>(sink);
     loop {
-      // Fast path: fill the room in one internal iteration, with no growth check. Plain values
-      // are written straight through `base`, which is read again after anything else, since
-      // that may have grown the buffer; the iterator itself cannot reach the buffer.
-      let mut at = self.elem::<T>(self.len);
-      let mut n = 0;
-      // SAFETY: the sink's buffer is live.
-      let mut base = unsafe { Bump::ptr(sink.buf) };
-      items.by_ref().take(self.cap - self.len).for_each(|item| {
-        // SAFETY: `at` is an element of the room, sized for a `T`.
-        unsafe {
-          if T::PLAIN
-            && let Some(v) = item.plain()
-          {
-            ptr::copy_nonoverlapping(ptr::from_ref(v).cast::<u8>(), base.add(at), size_of::<T>());
-          } else {
-            item.emit(sink, at);
-            base = Bump::ptr(sink.buf);
-          }
-        }
-        at += size_of::<T>();
-        n += 1;
-      });
-      self.len += n;
-      if self.len < self.cap {
-        break;
-      }
-      let Some(item) = items.next() else { break };
       // SAFETY: per the caller; the items wrote what stands after the list, since none of them
       // moved here. Then element `len` is within the room.
       unsafe {
@@ -1418,8 +1418,14 @@ impl<O: Offset> List<O> {
           tail = self.tail::<T, _>(sink);
         }
         item.emit(sink, self.elem::<T>(self.len));
+        self.len += 1;
+        self.fill(sink, items.by_ref());
       }
-      self.len += 1;
+      if self.len < self.cap {
+        break;
+      }
+      let Some(next) = items.next() else { break };
+      item = next;
     }
     if self.cap > cap
       && let Some(tail) = tail.filter(|tail| tail.moved == sink.moved)
@@ -1427,6 +1433,41 @@ impl<O: Offset> List<O> {
       // SAFETY: per the caller; the items wrote the tail.
       unsafe { self.close::<T, _>(sink, tail, cap) };
     }
+  }
+
+  /// Fills the room of the list with items, as long as there are any, in one internal iteration
+  /// with no check for growth.
+  ///
+  /// # Safety
+  /// As for [`reserve`](Self::reserve).
+  #[inline]
+  unsafe fn fill<T: Flat, S: Storage>(
+    &mut self,
+    sink: &mut Sink<S>,
+    items: impl Iterator<Item: Emit<T>>,
+  ) {
+    // Plain values are written straight through `base`, which is read again after anything else,
+    // since that may have grown the buffer; the iterator itself cannot reach the buffer.
+    let mut at = self.elem::<T>(self.len);
+    let mut n = 0;
+    // SAFETY: the sink's buffer is live.
+    let mut base = unsafe { Bump::ptr(sink.buf) };
+    items.take(self.cap - self.len).for_each(|item| {
+      // SAFETY: `at` is an element of the room, sized for a `T`.
+      unsafe {
+        if T::PLAIN
+          && let Some(v) = item.plain()
+        {
+          ptr::copy_nonoverlapping(ptr::from_ref(v).cast::<u8>(), base.add(at), size_of::<T>());
+        } else {
+          item.emit(sink, at);
+          base = Bump::ptr(sink.buf);
+        }
+      }
+      at += size_of::<T>();
+      n += 1;
+    });
+    self.len += n;
   }
 
   /// What stands after the list, if that is nothing yet.
