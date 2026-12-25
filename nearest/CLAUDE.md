@@ -134,7 +134,8 @@ back to it, a cycle that Rust refuses (E0391).
 - It makes no such value, and no `&mut` to or from one (`tests/compile-fail/puns_*.rs`).
 - It makes no region and no handle, and writes nothing to a region.
 
-`PLAIN`, what is copied as bytes, is a layout without padding and without an eager aim.
+`PLAIN`, what is copied as bytes, is a layout without padding and without an eager aim. The crate
+asks a layout only in constants, since `puns` walks the whole of it for each answer.
 
 **Rules.** `#[pun(valid(..))]` and the other rules of `puns` are requirements of a type. No `unsafe`
 code relies on one, since safe code can write any value to a field. Builders, edits and moves do not

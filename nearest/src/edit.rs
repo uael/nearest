@@ -563,7 +563,7 @@ unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
     unsafe {
       if ptr::addr_eq(self.buf, sink.buf()) {
         relocate::<T, Z>(sink.buf(), self.at, at);
-        sink.moved += usize::from(T::LAYOUT.holds_eager_aims());
+        sink.moved += usize::from(const { T::LAYOUT.holds_eager_aims() });
       } else {
         let _held = Bump::hold(self.buf);
         write_copy(&*Bump::ptr(self.buf).add(self.at).cast::<T>(), sink, at);
