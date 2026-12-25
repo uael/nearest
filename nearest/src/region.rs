@@ -8,7 +8,9 @@ use core::{fmt, marker::PhantomData, ops::Deref, slice};
 use crate::Buf;
 use crate::{
   Emit, Error, Flat, Storage,
-  flat::{Blank, Bump, Sink, fits, limit},
+  bump::{Bump, Sink},
+  emit::Blank,
+  flat::{fits, limit},
 };
 
 /// A value and everything it points to, in one buffer.

@@ -18,7 +18,7 @@ use puns::{
 use crate::{
   Emit, Flat,
   aim::Pointee,
-  flat::{New, Seq},
+  emit::{New, Seq},
 };
 
 /// A pointer to a `T` in the same [`Region`](crate::Region).

@@ -4,7 +4,8 @@ use core::mem::MaybeUninit;
 
 use crate::{
   Flat, Storage,
-  flat::{Sink, fits, limit},
+  bump::Sink,
+  flat::{fits, limit},
 };
 
 /// Why bytes could not be loaded.

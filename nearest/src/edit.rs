@@ -9,10 +9,10 @@ use core::{
 
 use crate::{
   Emit, Flat, Near, Offset, Slot, Storage,
-  flat::{
-    AsSelf, Blank, Bump, List, Sink, bring, detach, fits, move_elems, option, relocate,
-    some_offset, swap, write_copy,
-  },
+  bump::{Bump, Sink},
+  emit::{Blank, option},
+  flat::{AsSelf, bring, detach, fits, move_elems, relocate, some_offset, swap, write_copy},
+  list::List,
 };
 
 /// The handle of a place that holds plain data, an array, a list, a string or an optional value.

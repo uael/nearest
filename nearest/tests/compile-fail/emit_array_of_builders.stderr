@@ -12,7 +12,7 @@ error[E0277]: `[impl Emit<Jump>; 2]` cannot be written as `[Jump; 2]`
    = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
    = note: an array whose elements have builders is written as a tuple of these
 help: the following other types implement trait `Emit<T>`
-  --> src/flat.rs
+  --> src/emit.rs
    |
    | impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`
@@ -38,7 +38,7 @@ error[E0277]: `[impl Emit<Jump>; 2]` cannot be written as `[Jump; 2]`
    = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
    = note: an array whose elements have builders is written as a tuple of these
 help: the following other types implement trait `Emit<T>`
-  --> src/flat.rs
+  --> src/emit.rs
    |
    | impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`
@@ -64,7 +64,7 @@ error[E0277]: `[impl Emit<Jump>; 2]` cannot be written as `[Jump; 2]`
    = note: a list is written as an array, a tuple, a slice or `Near::from_iter(..)`
    = note: an array whose elements have builders is written as a tuple of these
 help: the following other types implement trait `Emit<T>`
-  --> src/flat.rs
+  --> src/emit.rs
    |
    | impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`

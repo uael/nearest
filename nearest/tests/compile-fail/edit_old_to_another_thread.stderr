@@ -10,7 +10,7 @@ error[E0277]: `*mut nearest::__private::Bump<Buf<std::alloc::Global>>` cannot be
    |
    = help: within `{closure@$DIR/tests/compile-fail/edit_old_to_another_thread.rs:12:13: 12:20}`, the trait `Send` is not implemented for `*mut nearest::__private::Bump<Buf<std::alloc::Global>>`
 help: the trait `Send` is implemented for `nearest::__private::Bump<S>`
-  --> src/flat.rs
+  --> src/bump.rs
    |
    | unsafe impl<S: Send> Send for Bump<S> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

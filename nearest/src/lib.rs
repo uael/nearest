@@ -28,16 +28,20 @@
 extern crate alloc;
 
 mod aim;
+mod bump;
 mod bytes;
 mod edit;
+mod emit;
 mod flat;
+mod list;
 mod near;
 mod region;
 mod storage;
 
 pub use bytes::{Error, view, view_unchecked};
 pub use edit::{Handle, Old, Place, Plain};
-pub use flat::{Emit, Flat, Slot, option};
+pub use emit::{Emit, Slot, option};
+pub use flat::Flat;
 pub use near::{Near, Offset};
 /// Makes a struct or an enum storable in a region.
 ///
@@ -281,7 +285,11 @@ pub type Edit<
 #[doc(hidden)]
 pub mod __private {
   use crate::Storage;
-  pub use crate::flat::{Blank, Bump, Sink, copy_tag, fits, reach, variant_offset, write_tag};
+  pub use crate::{
+    bump::{Bump, Sink},
+    emit::Blank,
+    flat::{copy_tag, fits, reach, variant_offset, write_tag},
+  };
 
   /// Names the type of the field `K` of the variant `I` of a `#[flat]` type. A struct is the
   /// variant 0.
