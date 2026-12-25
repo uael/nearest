@@ -1,7 +1,8 @@
 use core::{
+  iter::StepBy,
   marker::PhantomData,
   mem::{self, MaybeUninit},
-  ops::{Deref, DerefMut},
+  ops::{Deref, DerefMut, Range},
   pin::Pin,
   ptr, slice,
 };
@@ -523,6 +524,8 @@ impl<'e, T: Flat + Copy, S: Storage + 'e> DerefMut for Plain<'_, 'e, T, S> {
 /// [`Region::new`](crate::Region::new) builds, it is copied. If it is dropped, its bytes stay in
 /// the region until you compact it.
 ///
+/// That of a list comes apart: `into_iter` gives an `Old` of each element.
+///
 /// It keeps the region borrowed, and stays on the thread of the edit, like the handles.
 ///
 /// # Examples
@@ -572,12 +575,100 @@ unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
   }
 }
 
+/// The elements of a list that left its place, each an `Old` of its own.
+///
+/// None moves before it is written, so a list is split, or joined to another one, without a `Vec`
+/// beside the region.
+///
+/// # Examples
+///
+/// ```
+/// use nearest::{Near, Region, flat};
+///
+/// #[flat]
+/// struct Func { blocks: Near<[Block]> }
+/// #[flat]
+/// struct Block { insts: Near<[Near<str>]> }
+///
+/// let mut r = Region::new(Func::new([Block::new(["load", "add", "store"])]));
+/// let blocks = r.edit().blocks();
+/// // Splits the block after its first instruction.
+/// let mut insts = blocks.at(0).insts().replace(()).into_iter();
+/// blocks.at(0).insts().set(Near::from_iter(insts.by_ref().take(1)));
+/// blocks.push(Block::new(Near::from_iter(insts)));
+/// assert_eq!((r.blocks[0].insts.len(), r.blocks[1].insts.len()), (1, 2));
+///
+/// // Joins the two again.
+/// let blocks = r.edit().blocks();
+/// let insts = blocks.at(1).insts().replace(());
+/// blocks.at(0).insts().extend(insts);
+/// blocks.truncate(1);
+/// assert_eq!(&*r.blocks[0].insts[2], "store");
+/// ```
+impl<'e, T: Flat, O: Offset, S: Storage> IntoIterator for Old<'e, Near<[T], O>, S> {
+  type Item = Old<'e, T, S>;
+  type IntoIter = Elements<'e, T, S>;
+
+  fn into_iter(self) -> Elements<'e, T, S> {
+    // SAFETY: `at` holds a list, whose bytes stay as they are during `'e`, since it left its place.
+    // `hold` refuses to read them while the storage of the region runs its own code to grow.
+    let list = unsafe {
+      let _held = Bump::hold(self.buf);
+      List::<O>::read(self.buf, self.at)
+    };
+    let at = (list.elem::<T>(0)..list.elem::<T>(list.len)).step_by(size_of::<T>());
+    Elements { buf: self.buf, at, _e: PhantomData }
+  }
+}
+
+/// The iterator of an `Old` of a list. It owns the elements that it did not give yet.
+pub struct Elements<'e, T, S> {
+  buf: *mut Bump<S>,
+  at: StepBy<Range<usize>>,
+  _e: PhantomData<(&'e mut (), T)>,
+}
+
+impl<'e, T, S> Elements<'e, T, S> {
+  /// The element at `at`.
+  ///
+  /// # Safety
+  /// `at` is what `self.at` gave, and no other `Old` is made of it: each element is one value.
+  const unsafe fn old(&self, at: usize) -> Old<'e, T, S> {
+    Old { buf: self.buf, at, _e: PhantomData }
+  }
+}
+
+impl<'e, T, S> Iterator for Elements<'e, T, S> {
+  type Item = Old<'e, T, S>;
+
+  fn next(&mut self) -> Option<Old<'e, T, S>> {
+    // SAFETY: the range gives each position once.
+    self.at.next().map(|at| unsafe { self.old(at) })
+  }
+
+  fn size_hint(&self) -> (usize, Option<usize>) {
+    self.at.size_hint()
+  }
+}
+
+impl<T, S> DoubleEndedIterator for Elements<'_, T, S> {
+  fn next_back(&mut self) -> Option<Self::Item> {
+    // SAFETY: as in `next`, and the two ends give no position twice.
+    self.at.next_back().map(|at| unsafe { self.old(at) })
+  }
+}
+
+impl<T, S> ExactSizeIterator for Elements<'_, T, S> {}
+
 /// The operations of a list.
 ///
 /// A full list grows where it is if nothing stands after it in the region, as when one list is
 /// built at a time. Any other one moves to a new block with twice the room, for at least 4
 /// elements, and its old block stays in the region until you compact it. The other operations move
 /// elements within the block.
+///
+/// To split a list, or to join it to another one, take it with `replace(())`: its [`Old`] is an
+/// iterator of its elements.
 impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
   /// The buffer, and the list as it is now.
   fn list(&self) -> (*mut Bump<S>, List<O>) {

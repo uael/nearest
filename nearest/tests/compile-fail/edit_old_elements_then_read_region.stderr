@@ -1,0 +1,9 @@
+error[E0502]: cannot borrow `r` as immutable because it is also borrowed as mutable
+  --> tests/compile-fail/edit_old_elements_then_read_region.rs:10:11
+   |
+ 9 |   let mut items = r.edit().items().replace(()).into_iter();
+   |                   - mutable borrow occurs here
+10 |   assert!(r.items.is_empty());
+   |           ^ immutable borrow occurs here
+11 |   let _ = items.next();
+   |           ----- mutable borrow later used here

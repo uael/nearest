@@ -301,8 +301,8 @@ fn quad(i: u8) -> [u8; 4] {
 }
 
 /// Built, then edited every way that makes or moves a list block (pushes past the capacity,
-/// insertions, removals, `retain`, `swap`, a list moved from one place to another), compacted,
-/// cloned, loaded at an odd address, and grown where it is: aligned each time.
+/// insertions, removals, `retain`, `swap`, a list moved from one place to another, one that comes
+/// apart), compacted, cloned, loaded at an odd address, and grown where it is: aligned each time.
 fn lists_stay_aligned<O: nearest::Offset>() {
   let mut r = nearest::Region::<Bytes<O>>::new(Bytes::new(
     [quad(1)],
@@ -325,6 +325,13 @@ fn lists_stay_aligned<O: nearest::Offset>() {
   // A list moved to another place.
   let old = e.quads().replace([quad(7), quad(8)]);
   e.quads().set(old);
+  // The end of a list, in a new block.
+  let old = e.numbers().replace(()).into_iter();
+  e.numbers().set(Near::from_iter(old.skip(3)));
+  let old = e.octets().replace(()).into_iter();
+  e.octets().set(Near::from_iter(old.skip(3)));
+  let old = e.pairs().replace(()).into_iter();
+  e.pairs().set(Near::from_iter(old.skip(3)));
   aligned(&r, base(&r));
   let compact = nearest::Region::<Bytes<O>>::new(&*r);
   aligned(&compact, base(&compact));
