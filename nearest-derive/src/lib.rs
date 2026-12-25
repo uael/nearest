@@ -62,7 +62,7 @@ struct Variant {
   homes: Vec<TokenStream>,
   /// Where the field is, in the type that the compiler has.
   offsets: Vec<TokenStream>,
-  /// The field in a pattern: `f0`, `f1`, ..
+  /// The field in a pattern: `__f0`, `__f1`, ..
   binds: Vec<Ident>,
   /// The parameter of the constructor.
   args: Vec<Ident>,
@@ -72,7 +72,7 @@ struct Variant {
   takes: Vec<TokenStream>,
   /// What a builder writes for the field, from its `binds`.
   writes: Vec<TokenStream>,
-  /// The `Ref` of the field, from a handle whose `.0` is the `Place` of the value.
+  /// The `Ref` of the field, from a handle whose `__place` is that of the value.
   refs: Vec<TokenStream>,
 }
 
@@ -138,7 +138,7 @@ impl Flat {
           } else {
             Literal::u8_suffixed(index as u8).to_token_stream()
           };
-          let tag = quote!(::nearest::Emit::<::core::primitive::u8>::emit(#tag, sink, at););
+          let tag = quote!(::nearest::Emit::<::core::primitive::u8>::emit(#tag, __sink, __at););
           let (title, name) = (format!("`{ident}::{name}`"), Some(name.clone()));
           let read = Variant { name, index, title, ctor, tag, ..Variant::default() };
           read.with_fields(&mut v.fields, &this, &params)
@@ -273,14 +273,14 @@ impl Flat {
       unsafe impl #impl_params ::nearest::Emit<#this> for #name<#(#params),*> #wheres {
         unsafe fn emit<__NearestStorage: ::nearest::Storage>(
           self,
-          sink: &mut ::nearest::__private::Sink<__NearestStorage>,
-          at: ::core::primitive::usize,
+          __sink: &mut ::nearest::__private::Sink<__NearestStorage>,
+          __at: ::core::primitive::usize,
         ) {
           #check
           let Self { #(#members: #binds),* } = self;
           unsafe {
             #tag
-            #(::nearest::Emit::<#homes>::emit(#writes, sink, at + #offsets);)*
+            #(::nearest::Emit::<#homes>::emit(#writes, __sink, __at + #offsets);)*
           }
         }
       }
@@ -374,7 +374,7 @@ impl Flat {
       quote! {
         #path { #(#members: #binds),* } => {
           #tag
-          #(::nearest::Flat::store(#binds, sink, at + #offsets);)*
+          #(::nearest::Flat::store(#binds, __sink, __at + #offsets);)*
         }
       }
     });
@@ -382,40 +382,44 @@ impl Flat {
     // one of the type that the compiler has.
     let shift = variants.iter().map(|v| {
       let (Variant { homes, offsets, .. }, path) = (v, v.path(&quote!(Self)));
-      quote!(#path { .. } => { #(<#homes as ::nearest::Flat>::shift(base, at + #offsets, d);)* })
+      quote! {
+        #path { .. } => {
+          #(<#homes as ::nearest::Flat>::shift(__base, __at + #offsets, __d);)*
+        }
+      }
     });
     quote! {
       unsafe impl #params ::nearest::Flat for #this #wheres {
         type Edit<'e, __NearestStorage: ::nearest::Storage + 'e> = #handle;
         type Value = Self;
-        fn wrap(value: impl ::nearest::Emit<Self>) -> impl ::nearest::Emit<Self> {
-          value
+        fn wrap(__value: impl ::nearest::Emit<Self>) -> impl ::nearest::Emit<Self> {
+          __value
         }
         type Ref<'a, 'e: 'a, __NearestStorage: ::nearest::Storage + 'e> = &'a mut #handle;
         fn reference<'a, 'e: 'a, __NearestStorage: ::nearest::Storage + 'e>(
-          edit: &'a mut #handle,
+          __edit: &'a mut #handle,
         ) -> &'a mut #handle {
-          edit
+          __edit
         }
         const REACH: ::core::primitive::u64 =
           ::nearest::__private::reach(&[#(<#homes as ::nearest::Flat>::REACH),*]);
         unsafe fn edit<'a, 'e: 'a, __NearestStorage: ::nearest::Storage + 'e>(
-          buf: *mut ::nearest::__private::Bump<__NearestStorage>,
-          at: ::core::primitive::usize,
+          __buf: *mut ::nearest::__private::Bump<__NearestStorage>,
+          __at: ::core::primitive::usize,
         ) -> &'a mut #handle {
           #check
           // SAFETY: per the caller. The handle is a `repr(transparent)` `Place`, so a reference to
           // one is a reference to the other, with the same position as its slice length.
           unsafe {
             &mut *(::core::ptr::from_mut(
-              ::nearest::Place::<'e, Self, __NearestStorage>::new(buf, at)
+              ::nearest::Place::<'e, Self, __NearestStorage>::new(__buf, __at)
             ) as *mut #handle)
           }
         }
         unsafe fn store<__NearestStorage: ::nearest::Storage>(
           &self,
-          sink: &mut ::nearest::__private::Sink<__NearestStorage>,
-          at: ::core::primitive::usize,
+          __sink: &mut ::nearest::__private::Sink<__NearestStorage>,
+          __at: ::core::primitive::usize,
         ) {
           #check
           unsafe {
@@ -423,12 +427,12 @@ impl Flat {
           }
         }
         unsafe fn shift(
-          base: *mut ::core::primitive::u8,
-          at: ::core::primitive::usize,
-          d: ::core::primitive::isize,
+          __base: *mut ::core::primitive::u8,
+          __at: ::core::primitive::usize,
+          __d: ::core::primitive::isize,
         ) {
           unsafe {
-            match *base.add(at).cast::<Self>() { #(#shift)* }
+            match *__base.add(__at).cast::<Self>() { #(#shift)* }
           }
         }
       }
@@ -467,9 +471,9 @@ impl Flat {
             handles.extend(quote! {
               #[doc = #doc]
               #[repr(transparent)]
-              #vis struct #handle #handle_params (
-                ::nearest::Place<'e, ::core::marker::PhantomData<#this>, __NearestStorage>
-              ) #handle_wheres;
+              #vis struct #handle #handle_params #handle_wheres {
+                __place: ::nearest::Place<'e, ::core::marker::PhantomData<#this>, __NearestStorage>,
+              }
               impl #params ::nearest::__private::Variant<#index> for #this #wheres {
                 type Edit<'e, __NearestStorage: ::nearest::Storage + 'e> = #handle #handle_args;
               }
@@ -482,7 +486,7 @@ impl Flat {
               // borrows this one. Both are a `repr(transparent)` `Place`, so a reference to one is
               // a reference to the other, with the same position as its slice length.
               quote!((unsafe {
-                &mut *(::core::ptr::from_mut(&mut self.0) as *mut #handle #handle_args)
+                &mut *(::core::ptr::from_mut(&mut self.__place) as *mut #handle #handle_args)
               })),
             )
           }
@@ -516,6 +520,7 @@ impl Flat {
     let [params, args, wheres] = self.handle_generics(&quote!());
     let [_, _, copy] = self.handle_generics(&quote!(for<'a> #this: ::core::marker::Copy));
     let doc = format!("The handle of a `{ident}` in a region: `Edit<'e, {ident}>`.");
+    // Its field has a name, since a `.0` would hide that of a tuple struct, which it derefs to.
     // A closure that makes each variant from its fields, which nothing calls. It compiles only if
     // the homes are the types of the fields of the type that the compiler has, which an attribute
     // after this one can change: no stored type coerces to another. It also tells the dead-code
@@ -525,55 +530,59 @@ impl Flat {
     let made = variants.iter().filter(|v| !v.members.is_empty()).map(|v| {
       let (Variant { members, homes, binds, .. }, path) = (v, v.path(ident));
       let reads =
-        v.name.is_none().then(|| quote!(let _ = |x: &#this| { #(let _ = &x.#members;)* };));
+        v.name.is_none().then(|| quote!(let _ = |__x: &#this| { #(let _ = &__x.#members;)* };));
       let make = quote!(|#(#binds),*| #path { #(#members: #binds),* });
       quote!(let _: fn(#(#homes),*) -> #this = #make; #reads)
     });
     quote! {
       #[doc = #doc]
       #[repr(transparent)]
-      #vis struct __NearestEdit #params (::nearest::Place<'e, #this, __NearestStorage>) #wheres;
+      #vis struct __NearestEdit #params #wheres {
+        __place: ::nearest::Place<'e, #this, __NearestStorage>,
+      }
       impl #params __NearestEdit #args #wheres {
         /// Writes `value` over the value, like `*place = value`.
-        #vis fn set(&mut self, value: impl ::nearest::Emit<#this>) {
-          ::nearest::Place::set(&mut self.0, value);
+        #vis fn set(&mut self, __value: impl ::nearest::Emit<#this>) {
+          ::nearest::Place::set(&mut self.__place, __value);
         }
         /// Writes `value` over the value and returns the old one, like `mem::replace`.
         #vis fn replace(
           &mut self,
-          value: impl ::nearest::Emit<#this>,
+          __value: impl ::nearest::Emit<#this>,
         ) -> ::nearest::Old<'e, #this, __NearestStorage> {
-          ::nearest::Place::replace(&mut self.0, value)
+          ::nearest::Place::replace(&mut self.__place, __value)
         }
         /// Writes over the value what `f` builds from the old one, which moves into it.
         #vis fn update<'a, __NearestNew: ::nearest::Emit<#this>>(
           &'a mut self,
-          f: impl ::core::ops::FnOnce(::nearest::Old<'a, #this, __NearestStorage>) -> __NearestNew,
+          __f: impl ::core::ops::FnOnce(
+            ::nearest::Old<'a, #this, __NearestStorage>,
+          ) -> __NearestNew,
         ) {
-          ::nearest::Place::update(&mut self.0, f);
+          ::nearest::Place::update(&mut self.__place, __f);
         }
         /// The value, pinned: a view in which several fields can be borrowed at once (see
         /// `project`). Nothing can be pushed, built or moved through it.
         #vis fn pin(&mut self) -> ::core::pin::Pin<&mut #this> {
-          ::nearest::Place::pin(&mut self.0)
+          ::nearest::Place::pin(&mut self.__place)
         }
         #getters
       }
       impl #params ::nearest::Handle<'e, #this, __NearestStorage> for __NearestEdit #args #wheres {
-        fn place(this: &mut Self) -> &mut ::nearest::Place<'e, #this, __NearestStorage> {
+        fn place(__this: &mut Self) -> &mut ::nearest::Place<'e, #this, __NearestStorage> {
           #(#made)*
-          &mut this.0
+          &mut __this.__place
         }
       }
       impl #params ::core::ops::Deref for __NearestEdit #args #wheres {
         type Target = #this;
         fn deref(&self) -> &#this {
-          ::nearest::Place::value(&self.0)
+          ::nearest::Place::value(&self.__place)
         }
       }
       impl #params ::core::ops::DerefMut for __NearestEdit #args #copy {
         fn deref_mut(&mut self) -> &mut #this {
-          ::nearest::Place::value_mut(&mut self.0)
+          ::nearest::Place::value_mut(&mut self.__place)
         }
       }
     }
@@ -604,7 +613,7 @@ impl Variant {
                    pointee";
         return Err(Error::new(span, msg));
       }
-      let bind = format_ident!("f{k}");
+      let bind = format_ident!("__f{k}");
       // An error about the type points at the field.
       let span = ty.span().resolved_at(Span::call_site());
       let home = quote_spanned!(span=> <#this as ::nearest::__private::Field<#i, #k>>::Type);
@@ -617,7 +626,7 @@ impl Variant {
       // SAFETY: a valid `X` has this field at its offset, in the variant that the `match` found.
       self.refs.push(quote! {
         <#home as ::nearest::Flat>::reference(unsafe {
-          ::nearest::Place::field::<#home>(&mut self.0, #offset)
+          ::nearest::Place::field::<#home>(&mut self.__place, #offset)
         })
       });
       self.vis.push(f.vis.clone());
@@ -626,7 +635,7 @@ impl Variant {
       self.homes.push(home);
       self.offsets.push(offset);
       // Where the user wrote it, but another name than the field's, as clippy wants of `a: a`.
-      let mut arg = f.ident.clone().unwrap_or_else(|| bind.clone());
+      let mut arg = f.ident.clone().unwrap_or_else(|| format_ident!("_{k}"));
       arg.set_span(arg.span().resolved_at(Span::mixed_site()));
       self.args.push(arg);
       self.binds.push(bind);
@@ -667,8 +676,8 @@ impl Variant {
     }
   }
 
-  /// The methods of a handle whose `.0` is the `Place` of the value: one per field, which returns
-  /// its handle.
+  /// The methods of a handle whose `__place` is that of the value: one per field, which returns its
+  /// handle.
   fn getters(&self, vis: &[impl ToTokens]) -> TokenStream {
     let Self { members, shown, refs, .. } = self;
     let docs = members.iter().map(|m| format!("The handle of `{}`.", m.to_token_stream()));
