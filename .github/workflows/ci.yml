@@ -61,8 +61,10 @@ jobs:
             run: >-
               cargo bench --bench region -- --test &&
               cargo run --example expr && cargo run --example passes && cargo run --example ir &&
-              cargo run --example inline && cargo run --example gatt &&
-              cargo run --example json
+              cargo run --example inline && cargo run --example gatt && cargo run --example json &&
+              cargo run --example index &&
+              cc -std=c11 -Wall -Wextra -Werror -o target/index nearest/examples/index.c &&
+              target/index nearest/examples/index.bin
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master

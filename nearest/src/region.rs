@@ -251,6 +251,9 @@ impl<T: Flat, S: Storage> Region<T, S> {
   /// - A loader wants the pointees in the order in which a copy writes them, and an edit can put
   ///   one out of this order. [`view`](crate::view) tells whether the bytes load.
   ///
+  /// Copies of the same value have the same bytes, whatever edits made it, so these can stand for
+  /// the value as the key of a cache, or be hashed.
+  ///
   /// # Examples
   ///
   /// ```

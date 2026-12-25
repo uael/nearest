@@ -4,12 +4,12 @@ version = "0.8.1"
 edition.workspace = true
 rust-version = "1.100"
 license = "Apache-2.0 OR MIT"
-description = "Self-relative pointer library for region-based allocation"
+description = "Trees of Rust values in one buffer, with self-relative pointers. Clone is memcpy."
 repository = "https://github.com/uael/nearest"
 documentation = "https://docs.rs/nearest"
 readme = "README.md"
-keywords = ["self-relative", "pointer", "region", "allocation", "arena"]
-categories = ["data-structures", "memory-management"]
+keywords = ["self-relative", "region", "arena", "zero-copy", "mmap"]
+categories = ["data-structures", "memory-management", "encoding", "compilers", "no-std::no-alloc"]
 # The specification, for contributors: not shipped.
 exclude = ["CLAUDE.md"]
 
@@ -35,6 +35,8 @@ serde_json = "1"
 serde_test = "1"
 criterion = { version = "0.5", features = ["html_reports"] }
 trybuild = "1"
+# A file as memory, for `examples/index.rs`.
+memmap2 = "0.9"
 
 [[bench]]
 name = "region"

@@ -5,24 +5,63 @@
 [![crates.io](https://img.shields.io/crates/v/nearest)](https://crates.io/crates/nearest)
 [![license](https://img.shields.io/crates/l/nearest)](#license)
 
-**Self-relative pointers in one buffer. Clone is `memcpy`.**
+**Trees of Rust values in one buffer. Clone is `memcpy`.**
 
+A `Region<T>` holds a whole tree of structs, enums, lists and strings in one block of memory. Its
+pointers are distances instead of addresses, so a clone is one `memcpy`, and the bytes can go to a
+file and be used from there without parsing. You read the tree through a `&T` and edit it in place,
+and the borrow checker refuses an edit that would leave a reference dangling.
+
+Here is a function of 10,000 instructions, beside the same one made of `Vec`s:
+
+| | `Region` | `Vec`s |
+|---|---|---|
+| Build and drop it | 25 µs | 394 µs |
+| Clone it and drop the clone | 5.9 µs | 417 µs |
+| Memory, as built | 424 KB in 1 allocation | 645 KB in 10,102 allocations |
+| Memory of a clone | 286 KB in 1 allocation | 645 KB in 10,102 allocations |
+| Change every instruction, through [`pin`][pin] | 2.3 µs | 5.7 µs |
+| Read every argument | 22.5 µs | 20.2 µs |
+
+A list or a string takes 4 bytes in its struct, where a `Vec` takes 24, and no block of its own on
+the heap. So an instruction is 8 bytes here instead of 32. [The numbers](#the-numbers) says how
+these were measured, and [When to use `nearest`](#when-to-use-nearest) what one buffer costs.
+
+- [What it's good for](#what-its-good-for)
 - [Overview](#overview)
   - [Rewriting a tree](#rewriting-a-tree)
   - [Borrowing several fields at once](#borrowing-several-fields-at-once)
   - [Saving and loading](#saving-and-loading)
+  - [More from one buffer](#more-from-one-buffer)
   - [Going further](#going-further)
 - [When to use `nearest`](#when-to-use-nearest)
+- [The numbers](#the-numbers)
 - [Safety and testing](#safety-and-testing)
 - [License](#license)
 
+## What it's good for
+
+- Going back is cheap. A compiler can copy a function before a pass and drop the result if it's
+  worse, and an editor can keep a copy from before each edit. The copy takes 6 µs for the function
+  above, and 417 µs with `Vec`s. [`passes.rs`][passes] and [`inline.rs`][inline] are such passes.
+- A file can be used where it is. [`view`][view] checks it and returns a `&T` into it, with nothing
+  parsed, copied or allocated: 4.2 MB with a million numbers and 10,000 names take 67 µs.
+  [`index.rs`][index] maps a search index, and processes that map the same file share its memory.
+  It also puts the index in the executable, with `include_bytes!` and an alignment of 8.
+- The format isn't tied to Rust. [`index.c`][index c] reads the same index in 31 lines of C.
+- A parser writes the final tree while it reads the text, with no other tree before it:
+  [`json.rs`][json] does.
+- Copies of the same value have the same bytes, so a tree, or any part of one, can be hashed or be
+  the key of a cache.
+- It works without a heap. [`gatt.rs`][gatt] keeps the attributes of a Bluetooth device in an array
+  of 160 bytes, with pointers of 2 bytes, and saves them to flash as they are.
+- Depth is no problem for a clone or a drop. A chain of a million nodes is one block, where the same
+  chain of `Box`es overflows the stack when it's dropped.
+
 ## Overview
 
-A [`Region<T>`][Region] keeps a `T` and everything it points to in one buffer. Its pointers are
-[`Near<T>`][Near]s: 4 bytes that hold the distance from the pointer to its pointee, instead of an
-address. The bytes mean the same wherever the buffer is, so cloning a region is one `memcpy`, and
-its bytes can be written to a file and read back without parsing. Reading is plain Rust, since a
-region dereferences to a `&T` and a `Near` works like a `Box`:
+The pointers of a [`Region<T>`][Region] are [`Near<T>`][Near]s: 4 bytes that hold the distance from
+the pointer to its pointee. A region dereferences to a `&T`, and a `Near` works like a `Box`:
 
 ```rust
 use nearest::{Near, Region, flat};
@@ -133,17 +172,21 @@ assert_eq!(total(region.edit().pin()), 10);
 assert_eq!((region.weight, region.kids[0].weight), (10, 5));
 ```
 
+Pinned values can go to other threads too, so several threads can change the plain data of one
+region at once. They can't grow it.
+
 ### Saving and loading
 
 A region is saved as its bytes. [`view`][view] reads them where they are, such as in a memory-mapped
-file, and [`Region::from_bytes`][from_bytes] copies them into a region that you can edit. Both check
-every value and every pointer first, and give an error for bytes that are not valid. They hold no
-checksum, so a number that turned into another one goes unnoticed:
+file, if they start at a multiple of 8. [`Region::from_bytes`][from_bytes] copies them from any
+address into a region that you can edit. Both check the bytes first, so a `bool` that is 2, text
+that isn't UTF-8 or a pointer that leads out of the file is an error. A number that was changed
+isn't, so add a checksum if you need one.
 
 ```rust
 use nearest::{Near, Region, flat, puns::num::{i32le, u16le, u32le}};
 
-// With these pointers and numbers, which are little-endian on every machine, so is the file.
+// These pointers and numbers are little-endian on every machine, so every machine reads the file.
 #[flat]
 struct Font { name: Near<str, i32le>, glyphs: Near<[Glyph], i32le> }
 
@@ -169,9 +212,42 @@ assert_eq!(&*Region::<Font>::from_bytes(&file).unwrap().name, "Mono Bold");
 ```
 
 [`Region::as_bytes`][as_bytes] says when a region has bytes to save, and why an edited one is
-copied first. The check is the one of [`puns`][puns]. It looks at values, not at a version number,
-so a new version of a type reads the old files whose values it still has. An enum can get new
-variants at its end: [`view`][view] says when its old files still load.
+copied first. The bytes hold no version number. A new version of a type reads an old file if the
+file is a valid value of it, so an enum can get new variants at its end: [`view`][view] gives the
+conditions.
+
+### More from one buffer
+
+A clone is cheap enough to keep for undo, and any part of a tree can become a region of its own:
+
+```rust
+use nearest::{Near, Region, flat};
+
+#[flat]
+struct Module { funcs: Near<[Func]> }
+
+#[flat]
+struct Func { id: u32, code: Near<[u32]> }
+
+let funcs = (0..4).map(|id| Func::new(id, [3, 1, 2]));
+let mut module = Region::new(Module::new(Near::from_iter(funcs)));
+
+// To undo an edit, keep a clone from before it.
+let before = module.clone();
+module.edit().funcs().at(0).code().push(4);
+module = before;
+assert_eq!(module.funcs[0].code[..], [3, 1, 2]);
+
+// Copy one function out, edit it there and put it back.
+let mut func: Region<Func> = Region::new(&module.funcs[2]);
+func.edit().code().push(4);
+module.edit().funcs().at(2).set(&*func);
+assert_eq!(module.funcs[2].code[..], [3, 1, 2, 4]);
+
+// Compact copies of the same value have the same bytes, whatever edits made it: a key for a cache.
+let key = |func: &Func| Region::new(func).as_bytes().unwrap().to_vec();
+assert_eq!(key(&module.funcs[2]), key(&Region::new(Func::new(2, [3, 1, 2, 4]))));
+```
 
 ### Going further
 
@@ -188,52 +264,54 @@ variants at its end: [`view`][view] says when its old files still load.
 - [`Storage`][Storage] is the memory of a region: a block of any allocator, an array on the stack,
   or a slice of your own. Without the default feature `alloc`, `nearest` needs no allocator.
 - [`Flat`][Flat trait], [`Emit<T>`][Emit] and [`Handle<T>`][Handle] are the traits for generic code:
-  what can be stored, what can be written as a `T`, and what every handle does. Implement `Emit` for a
-  builder of your own, such as the parser of a language whose values stand in one another.
+  what can be stored, what can be written as a `T`, and what every handle does. Implement `Emit` for
+  a builder of your own, such as a parser of a nested format: [`json.rs`][json] does.
+- The rules of a file format go on its types, and loading checks them: a magic number is a field
+  `u32lec<0x3152_4950>`, a version has `#[pun(valid(1))]`, and `#[pun(assert(first <= last))]` holds
+  between two fields. [`#[flat]`][flat] has the rules, and [`ir.rs`][ir] declares a
+  whole format so.
 - The feature `serde` makes a region `Serialize` and `Deserialize`, as its bytes.
 
-The repository has six longer [examples]: [`expr.rs`][expr] simplifies expressions,
-[`passes.rs`][passes] folds constants and removes dead code in a small compiler,
-[`inline.rs`][inline] puts the body of a function in place of a call to it, in a graph of blocks,
-[`ir.rs`][ir] loads the code of a small language from a file and runs it in place,
-[`json.rs`][json] parses JSON in one pass, and [`gatt.rs`][gatt] keeps the attributes of a Bluetooth
-device in an array, without a heap.
+The [examples] are longer programs. Beside [those above](#what-its-good-for), [`expr.rs`][expr]
+simplifies expressions, and [`ir.rs`][ir] loads the code of a small language from a file and runs it
+in place.
 
 ## When to use `nearest`
 
-`nearest` fits a tree of values that you copy or save as a whole, and rewrite in between: the code
-of a function in a compiler, a document, or an index that a program maps into memory. When you
+`nearest` fits a tree of values that you copy or save as a whole, and rewrite in between. When you
 mostly read one saved format, look at [`rkyv`][rkyv] too, which has more types, such as hash maps.
 When you need an arena and no copies of it, look at [`bumpalo`][bumpalo].
 
-This is what a function of 10,000 instructions costs, with three arguments each, beside the same one
-made of `Vec`s:
+One buffer has its price:
 
-| | `Region` | `Vec`s |
-|---|---|---|
-| Build and drop it | 21 µs | 285 µs |
-| Clone it and drop the clone | 2.2 µs | 316 µs |
-| Read every argument | 10.7 µs | 9.3 µs |
-| Change every instruction | 1.6 µs | 3.0 µs |
-
-It takes 26 µs to compact the region, and 18 µs to load it from bytes with every check. These are
-times on Linux, with the allocator of glibc and an AMD EPYC 9V45, in December 2026.
-`cargo bench --bench region -- "beside vecs"` measures them.
-
-Some limits come with one buffer:
-
-- Each value has one pointer to it. For a graph, keep the nodes in a list and store their indices.
-- An edit frees nothing until you compact the region.
+- Each value has one pointer to it. For a graph, keep the nodes in a list and store their indices,
+  as [`inline.rs`][inline] does.
+- An edit frees nothing until you compact the region, which takes 38 µs for the function above.
+- An edit that takes many lists apart isn't faster than with `Vec`s. To split each block of that
+  function and add a copy of another one takes 32 µs with both, and 12 µs with `Vec`s in mimalloc.
 - A stored type owns no other memory and has no destructor, so a `String`, a `Vec` or a reference
   can't be stored ([`Flat`][Flat trait]).
 - A region holds at most what its pointers reach, almost 2 GiB by default.
 
+## The numbers
+
+The times are from Linux on an Intel Xeon Platinum 8573C, with the allocator of glibc, in December
+2026. `cargo bench --bench region -- "beside vecs|table of 1M|bump every op"` measures them, and
+[`memory.rs`][memory] counts the memory. Loading the region of the table from bytes takes 30 µs,
+with its check. Changing every instruction through its handle, without `pin`, takes 12 µs.
+
+A faster allocator helps the `Vec`s. With mimalloc they take 55 µs to build and 80 µs to clone, and
+the region takes 35 µs and 6.1 µs.
+
+An AMD EPYC 7763 with glibc builds the region in 33 µs and the `Vec`s in 326 µs, and clones them in
+7.1 µs and 343 µs.
+
 ## Safety and testing
 
-`nearest` is built on `unsafe` code so that yours doesn't have to be: a crate that uses it,
-`#[flat]` included, can keep `#![forbid(unsafe_code)]`. The [specification][spec] states each
-invariant that this code relies on and what upholds it. The tests run under Miri, on 32-bit and
-big-endian targets as well. If you find a soundness bug, please [open an issue][issues].
+A crate that uses `nearest`, `#[flat]` included, can keep `#![forbid(unsafe_code)]`. Inside,
+`nearest` is `unsafe` code. Its [specification][spec] states each invariant that this code relies on
+and what upholds it. The tests run under Miri, on 32-bit and big-endian targets as well. If you find
+a soundness bug, please [open an issue][issues].
 
 ## License
 
@@ -267,6 +345,9 @@ additional terms or conditions.
 [ir]: https://github.com/uael/nearest/blob/main/nearest/examples/ir.rs
 [gatt]: https://github.com/uael/nearest/blob/main/nearest/examples/gatt.rs
 [json]: https://github.com/uael/nearest/blob/main/nearest/examples/json.rs
+[index]: https://github.com/uael/nearest/blob/main/nearest/examples/index.rs
+[index c]: https://github.com/uael/nearest/blob/main/nearest/examples/index.c
+[memory]: https://github.com/uael/nearest/blob/main/nearest/tests/memory.rs
 [spec]: https://github.com/uael/nearest/blob/main/nearest/CLAUDE.md
 [issues]: https://github.com/uael/nearest/issues
 [apache]: https://github.com/uael/nearest/blob/main/LICENSE-APACHE

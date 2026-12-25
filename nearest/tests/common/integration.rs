@@ -1850,8 +1850,8 @@ fn a_region_built_in_one_pass_is_as_its_copy() {
   }
 }
 
-/// A builder of the user can be an item of the list that it writes, as in a parser that calls itself.
-/// Lists that grow in one another, at any depth, have the bytes of a copy.
+/// A builder of the user can be an item of the list that it writes, as in a parser that calls
+/// itself. Lists that grow in one another, at any depth, have the bytes of a copy.
 #[test]
 fn a_builder_of_the_user_nests_in_itself() {
   #[flat]
@@ -2071,6 +2071,21 @@ fn put_item(h: &mut Edit<Item, Store>, m: &MItem) {
   }
 }
 
+/// The value of `m`, which one edit after the other makes.
+fn doc_region(m: &MDoc) -> Region<Doc> {
+  let mut r = region(Doc::new(m.id, m.name.as_str(), (), None));
+  let (mut doc, mut at) = (m, r.edit());
+  loop {
+    for item in &doc.items {
+      put_item(at.items().push(Item::new(0, (), None)), item);
+    }
+    let Some(next) = &doc.next else { break };
+    at = at.next().insert(Doc::new(next.id, next.name.as_str(), (), None));
+    doc = next;
+  }
+  r
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -2272,8 +2287,10 @@ fn random_edits_match_a_model() {
       }
       assert_eq!(doc_model(&r), m, "step {step}");
       if step % 5 == 0 {
-        let back = Region::<Doc>::load(&compact_bytes(&r)).unwrap();
-        assert_eq!(doc_model(&back), m, "step {step}");
+        let image = compact_bytes(&r);
+        assert_eq!(doc_model(&Region::<Doc>::load(&image).unwrap()), m, "step {step}");
+        // The same value has the same image, whatever edits made it.
+        assert!(image == compact_bytes(&doc_region(&m)), "step {step}");
         let others: Vec<MItem> = other.items.iter().map(item_model).collect();
         assert_eq!(others, om);
       }

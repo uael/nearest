@@ -1528,9 +1528,10 @@ impl<O: Offset> List<O> {
   /// Appends the items. A full list with nothing after it but what the items so far point to grows
   /// where it is ([`open`](Self::open)), and in the end gives back the room that it did not fill.
   /// So the values stand in the order of a copy, however many items there are. A gap of less than
-  /// [`ALIGN`] bytes can stay after the list, where its elements point to several alignments. Any
-  /// other full list moves, and keeps its room then, as after a `push`: else lists that take items
-  /// in turn would move each time.
+  /// [`ALIGN`] bytes can stay after the list, where its elements point to several alignments or the
+  /// first of what they point to stood there before the list was full. Any other full list moves,
+  /// and keeps its room then, as after a `push`: else lists that take items in turn would move each
+  /// time.
   ///
   /// # Safety
   /// As for [`reserve`](Self::reserve).
