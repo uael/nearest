@@ -501,9 +501,15 @@ which bytes the loaders take as a compact image. What they accept beyond those i
 
 ## Internals
 
-`flat.rs` is the core: `Bump`, `Sink`, `Flat` and `Emit`, the copies, the moves and the block of a
-list. `edit.rs` holds the handles, `near.rs` the pointer and its offsets, `aim.rs` what `puns` knows
-of a pointee, `storage.rs`, `region.rs` and `bytes.rs` what their names say.
+`bump.rs` holds the bytes of a region, `Bump`, and what writes to them, `Sink`. `flat.rs` holds what
+can be stored, `Flat`, with the copies and the moves, `emit.rs` the builders, and `list.rs` the block
+of a list and how it grows. `edit.rs` holds the handles, `near.rs` the pointer and its offsets,
+`aim.rs` what `puns` knows of a pointee, `storage.rs`, `region.rs` and `bytes.rs` what their names
+say.
+
+What a build of a region runs is `#[inline]` in the first four, but for the cold paths. The compiler
+puts the generic code of each module in a codegen unit of its own, and without the mark a build of a
+region takes a tenth longer.
 
 - **A copy** (`write_copy`) copies a `PLAIN` value as bytes and calls `Flat::store` on others: each
   field at its offset, and for a pointer the pointee, then the offset. It does not write padding,

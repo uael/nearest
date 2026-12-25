@@ -4,7 +4,7 @@ use core::{
   ptr::NonNull,
 };
 
-use crate::flat::ALIGN;
+use crate::bump::ALIGN;
 
 /// The memory of a region.
 ///
