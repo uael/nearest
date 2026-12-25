@@ -5,6 +5,75 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0](https://github.com/uael/nearest/compare/v0.8.1...v0.9.0) - 2026-12-25
+
+### From 0.8
+
+nearest 0.9 needs Rust 1.100, and its values are checked by puns 0.3. The bytes of a value are the same, so what 0.8 saved loads as it is.
+
+| 0.8 | 0.9 |
+|---|---|
+| `Near::new(x)` for an optional pointer | `option(Some(x))` |
+| `PlainEdit<T>`, `ListEdit<T>`, `OptionEdit<T>`, `StrEdit` | one type, `Edit<T>`, `Edit<Near<[T]>>`, `Edit<Option<Near<T>>>`, `Edit<Near<str>>` |
+| `list.iter_pin_mut()` on a handle | `list.pin().iter_pin_mut()` |
+| `*r.edit().pair() = [1, 2]`, where `pair` is an array | `r.edit().pair().set([1, 2])`, or `**r.edit().pair() = [1, 2]` |
+| `Region::new_in(storage, value)` | `Region::new_in(value, storage)` |
+| `Inline::<512>::default()` | an array, `[const { MaybeUninit::<Word>::uninit() }; 64]` with 8 bytes a `Word`, or a slice of one |
+| `Heap::with_capacity(n)` | `region.reserve(n)`, in the default storage `Buf` |
+| your own `Storage` | the same trait with two other methods, `bytes` and `grow` |
+| `view_with(bytes, scratch)`, `Pending`, `Error::ScratchFull` | `view(bytes)`: a check takes no memory from its caller |
+| `from_bytes_with(bytes, scratch)` | `from_bytes(bytes)`, or `from_bytes_in(bytes, storage)` |
+| `as_bytes` of an edited region is `None` | most often `Some`, and a load can refuse the bytes of an edited region: save those of `Region::new(&*region)`, as before |
+| `from_bytes_unchecked(bytes)` | `from_bytes_unchecked_in(bytes, storage)` |
+| `Error::Invalid(offset)`, `Error::StorageFull` | `Error::Invalid(puns::Error)`, `Error::Alloc` |
+| `puns::view_ref`, from a value to the next version of its type | `view` of the bytes of the value |
+| your own `Offset` | the trait has no `ENDIAN`, and its `NonZero` implements `Pun` |
+| a generic `#[flat]` type bounded by `Pun` | bounded by `Flat` |
+| `#[cfg]` on a field or a variant of a `#[flat]` type | refused: put it on the type |
+| a constructor for a variant written `V()` or `V {}` | the value itself, `V()` or `V {}` |
+
+### Added
+
+- [**breaking**] store an `Option` of any type ([#85](https://github.com/uael/nearest/pull/85))
+- [**breaking**] a builder of your own ([#96](https://github.com/uael/nearest/pull/96))
+- the `Old` of a list gives an `Old` of each element ([#86](https://github.com/uael/nearest/pull/86))
+- a list from an iterator of unknown length stands before what its elements point to ([#92](https://github.com/uael/nearest/pull/92))
+- a list at the end of a region grows where it is, and takes the items of an iterator ([#90](https://github.com/uael/nearest/pull/90))
+- name the constructor of a struct, which then can have a `new` of its own ([#89](https://github.com/uael/nearest/pull/89))
+- [**breaking**] an array holds values with pointers, and a variant can be one that is never made ([#88](https://github.com/uael/nearest/pull/88))
+- [**breaking**] build an optional pointer from an `Option` ([#84](https://github.com/uael/nearest/pull/84))
+- errors that say how a value is written, and a pinned list as a slice ([#83](https://github.com/uael/nearest/pull/83))
+- [**breaking**] write through getters in generic code, and const builders ([#75](https://github.com/uael/nearest/pull/75))
+- [**breaking**] the type of a field decides what its constructor takes ([#74](https://github.com/uael/nearest/pull/74))
+- [**breaking**] a region keeps its bytes in a Storage, and handles are generic over it ([#69](https://github.com/uael/nearest/pull/69))
+- [**breaking**] pointers are eager aims of puns, which checks their pointees ([#68](https://github.com/uael/nearest/pull/68))
+- [**breaking**] pointers are scalars that a pun never makes, on puns 0.2 ([#66](https://github.com/uael/nearest/pull/66))
+
+### Fixed
+
+- the names of generated code hide none of the user ([#95](https://github.com/uael/nearest/pull/95))
+- a type that leads to many others compiles ([#82](https://github.com/uael/nearest/pull/82))
+- let a variant have the name of an item of Flat ([#79](https://github.com/uael/nearest/pull/79))
+- clone the bytes in use of a region alone ([#77](https://github.com/uael/nearest/pull/77))
+- write the type of a field once ([#76](https://github.com/uael/nearest/pull/76))
+- [**breaking**] undefined behavior that safe code could reach ([#73](https://github.com/uael/nearest/pull/73))
+- `#[flat]` names the primitive types of `core` ([#71](https://github.com/uael/nearest/pull/71))
+
+### Other
+
+- what a region gives, and what one buffer allows ([#99](https://github.com/uael/nearest/pull/99))
+- zero a region in steps ([#98](https://github.com/uael/nearest/pull/98))
+- a moved value asks its layout at compile time ([#97](https://github.com/uael/nearest/pull/97))
+- what a region costs beside `Vec`s ([#94](https://github.com/uael/nearest/pull/94))
+- an array fills its list at once ([#93](https://github.com/uael/nearest/pull/93))
+- how to copy a value inside its region, and a push that finds room calls nothing ([#91](https://github.com/uael/nearest/pull/91))
+- what an address, a failed edit and an old file mean for the bytes ([#87](https://github.com/uael/nearest/pull/87))
+- two examples, and the size of what a pointer leads to ([#81](https://github.com/uael/nearest/pull/81))
+- the specification says only what the items cannot ([#80](https://github.com/uael/nearest/pull/80))
+- make the README the crate page, and give each fact one home ([#78](https://github.com/uael/nearest/pull/78))
+- [**breaking**] one type for the handles ([#72](https://github.com/uael/nearest/pull/72))
+- take puns 0.3.0-beta.4 ([#70](https://github.com/uael/nearest/pull/70))
+
 ## [0.8.1](https://github.com/uael/nearest/compare/v0.8.0...v0.8.1) - 2026-11-18
 
 ### Fixed

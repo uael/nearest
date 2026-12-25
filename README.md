@@ -12,16 +12,54 @@ pointers are distances instead of addresses, so a clone is one `memcpy`, and the
 file and be used from there without parsing. You read the tree through a `&T` and edit it in place,
 and the borrow checker refuses an edit that would leave a reference dangling.
 
-Here is a function of 10,000 instructions, beside the same one made of `Vec`s:
+Here is a function as a compiler holds it, with 10,000 instructions. `#[flat]` makes its types
+storable, and each `Near` is a pointer in the region:
+
+```rust
+use nearest::{Near, Region, flat};
+
+#[flat]
+struct Func { name: Near<str>, blocks: Near<[Block]> }
+
+#[flat]
+struct Block { id: u32, insts: Near<[Inst]> }
+
+#[flat]
+struct Inst { op: u8, args: Near<[u32]> }
+
+// Build it: 100 blocks of 100 instructions, with three arguments each.
+let inst = |i: u32| Inst::new(i as u8, [i, i + 1, i + 2]);
+let block = |id| Block::new(id, Near::from_iter((0..100).map(inst)));
+let mut func = Region::new(Func::new("bench", Near::from_iter((0..100).map(block))));
+
+// Clone it.
+let copy = func.clone();
+
+// Change every instruction.
+for block in func.edit().blocks().pin().iter_pin_mut() {
+  for inst in block.project().insts.iter_pin_mut() {
+    *inst.project().op += 1;
+  }
+}
+
+// Read every argument.
+let insts = func.blocks.iter().flat_map(|block| block.insts.iter());
+let sum = insts.map(|inst| inst.args.iter().map(|&arg| u64::from(arg)).sum::<u64>()).sum::<u64>();
+
+assert_eq!((sum, func.blocks[0].insts[9].op, copy.blocks[0].insts[9].op), (1_515_000, 10, 9));
+```
+
+And here is what each step costs, beside the same steps on the same types made of `Vec`s, such as
+`struct Inst { op: u8, args: Vec<u32> }`:
 
 | | `Region` | `Vec`s |
 |---|---|---|
-| Build and drop it | 25 µs | 394 µs |
+| Build it and drop it | 25 µs | 394 µs |
 | Clone it and drop the clone | 5.9 µs | 417 µs |
+| Change every instruction | 2.3 µs | 5.7 µs |
+| Read every argument | 22.5 µs | 20.2 µs |
 | Memory, as built | 424 KB in 1 allocation | 645 KB in 10,102 allocations |
 | Memory of a clone | 286 KB in 1 allocation | 645 KB in 10,102 allocations |
-| Change every instruction, through [`pin`][pin] | 2.3 µs | 5.7 µs |
-| Read every argument | 22.5 µs | 20.2 µs |
 
 A list or a string takes 4 bytes in its struct, where a `Vec` takes 24, and no block of its own on
 the heap. So an instruction is 8 bytes here instead of 32. [The numbers](#the-numbers) says how
@@ -289,7 +327,8 @@ One buffer has its price:
   as [`inline.rs`][inline] does.
 - An edit frees nothing until you compact the region, which takes 38 µs for the function above.
 - An edit that takes many lists apart isn't faster than with `Vec`s. To split each block of that
-  function and add a copy of another one takes 32 µs with both, and 12 µs with `Vec`s in mimalloc.
+  function and add a copy of another one, `inline` in [the benchmarks][bench], takes 32 µs with
+  both, and 12 µs with `Vec`s in mimalloc.
 - A stored type owns no other memory and has no destructor, so a `String`, a `Vec` or a reference
   can't be stored ([`Flat`][Flat trait]).
 - A region holds at most what its pointers reach, almost 2 GiB by default.
@@ -297,7 +336,8 @@ One buffer has its price:
 ## The numbers
 
 The times are from Linux on an Intel Xeon Platinum 8573C, with the allocator of glibc, in December
-2026. `cargo bench --bench region -- "beside vecs|table of 1M|bump every op"` measures them, and
+2026. [`region.rs`][bench] measures them, on both sides, with
+`cargo bench --bench region -- "beside vecs|table of 1M|bump every op"`, and
 [`memory.rs`][memory] counts the memory. Loading the region of the table from bytes takes 30 µs,
 with its check. Changing every instruction through its handle, without `pin`, takes 12 µs.
 
@@ -348,6 +388,7 @@ additional terms or conditions.
 [json]: https://github.com/uael/nearest/blob/main/nearest/examples/json.rs
 [index]: https://github.com/uael/nearest/blob/main/nearest/examples/index.rs
 [index c]: https://github.com/uael/nearest/blob/main/nearest/examples/index.c
+[bench]: https://github.com/uael/nearest/blob/main/nearest/benches/region.rs
 [memory]: https://github.com/uael/nearest/blob/main/nearest/tests/memory.rs
 [spec]: https://github.com/uael/nearest/blob/main/nearest/CLAUDE.md
 [issues]: https://github.com/uael/nearest/issues
