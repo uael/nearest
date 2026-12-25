@@ -8,7 +8,7 @@ use core::{fmt, marker::PhantomData, ops::Deref, slice};
 use crate::Buf;
 use crate::{
   Emit, Error, Flat, Storage,
-  flat::{Bump, Sink, fits, limit},
+  flat::{Blank, Bump, Sink, fits, limit},
 };
 
 /// A value and everything it points to, in one buffer.
@@ -172,7 +172,7 @@ impl<T: Flat, S: Storage> Region<T, S> {
     let mut sink = unsafe { Sink::new(r.bump.bind()) };
     let at = sink.alloc(size_of::<T>(), align_of::<T>(), 0);
     // SAFETY: `at` was just allocated for a `T`.
-    unsafe { value.emit(&mut sink, at) };
+    unsafe { value.emit(Blank::new(&mut sink, at)) };
     r
   }
 

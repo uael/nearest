@@ -420,9 +420,11 @@ impl<T: Flat, O: Offset> Near<[T], O> {
   /// point to stands after the list, so it moves up when the list grows, and the room that no item
   /// fills goes back in the end. So a region is built in one pass: its values stand in the order of
   /// a copy, which a loader takes. A copy has as many bytes, or less than 8 fewer for each such
-  /// list whose items point to values of several alignments. An iterator whose `size_hint` promises
-  /// all its items saves the moves, and the room that the list takes ahead: a storage that does not
-  /// grow needs some bytes more than the region has in the end.
+  /// list whose items point to values of several alignments. A parser whose lists stand in one
+  /// another at any depth gives items of a type that [reads each
+  /// itself](crate::Emit#your-own-builders). An iterator whose `size_hint` promises all its items
+  /// saves the moves, and the room that the list takes ahead: a storage that does not grow needs
+  /// some bytes more than the region has in the end.
   ///
   /// During an edit, an [`Old`](crate::Old) that holds pointers can be one of the items, or inside
   /// one. What it points to stays where it is. So the list keeps the room that it took ahead, and

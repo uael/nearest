@@ -37,7 +37,7 @@ mod storage;
 
 pub use bytes::{Error, view, view_unchecked};
 pub use edit::{Handle, Old, Place, Plain};
-pub use flat::{Emit, Flat, option};
+pub use flat::{Emit, Flat, Slot, option};
 pub use near::{Near, Offset};
 /// Makes a struct or an enum storable in a region.
 ///
@@ -281,7 +281,7 @@ pub type Edit<
 #[doc(hidden)]
 pub mod __private {
   use crate::Storage;
-  pub use crate::flat::{Bump, Sink, byte_tag, fits, numbered, reach, variant_offset};
+  pub use crate::flat::{Blank, Bump, Sink, byte_tag, fits, numbered, reach, variant_offset};
 
   /// Names the type of the field `K` of the variant `I` of a `#[flat]` type. A struct is the
   /// variant 0.

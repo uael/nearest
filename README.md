@@ -188,14 +188,16 @@ variants at its end: [`view`][view] says when its old files still load.
 - [`Storage`][Storage] is the memory of a region: a block of any allocator, an array on the stack,
   or a slice of your own. Without the default feature `alloc`, `nearest` needs no allocator.
 - [`Flat`][Flat trait], [`Emit<T>`][Emit] and [`Handle<T>`][Handle] are the traits for generic code:
-  what can be stored, what can be written as a `T`, and what every handle does.
+  what can be stored, what can be written as a `T`, and what every handle does. Implement `Emit` for a
+  builder of your own, such as the parser of a language whose values stand in one another.
 - The feature `serde` makes a region `Serialize` and `Deserialize`, as its bytes.
 
-The repository has five longer [examples]: [`expr.rs`][expr] simplifies expressions,
+The repository has six longer [examples]: [`expr.rs`][expr] simplifies expressions,
 [`passes.rs`][passes] folds constants and removes dead code in a small compiler,
 [`inline.rs`][inline] puts the body of a function in place of a call to it, in a graph of blocks,
-[`ir.rs`][ir] loads the code of a small language from a file and runs it in place, and
-[`gatt.rs`][gatt] keeps the attributes of a Bluetooth device in an array, without a heap.
+[`ir.rs`][ir] loads the code of a small language from a file and runs it in place,
+[`json.rs`][json] parses JSON in one pass, and [`gatt.rs`][gatt] keeps the attributes of a Bluetooth
+device in an array, without a heap.
 
 ## When to use `nearest`
 
@@ -264,6 +266,7 @@ additional terms or conditions.
 [inline]: https://github.com/uael/nearest/blob/main/nearest/examples/inline.rs
 [ir]: https://github.com/uael/nearest/blob/main/nearest/examples/ir.rs
 [gatt]: https://github.com/uael/nearest/blob/main/nearest/examples/gatt.rs
+[json]: https://github.com/uael/nearest/blob/main/nearest/examples/json.rs
 [spec]: https://github.com/uael/nearest/blob/main/nearest/CLAUDE.md
 [issues]: https://github.com/uael/nearest/issues
 [apache]: https://github.com/uael/nearest/blob/main/LICENSE-APACHE

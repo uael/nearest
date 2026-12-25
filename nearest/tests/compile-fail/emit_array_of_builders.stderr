@@ -14,11 +14,11 @@ error[E0277]: `[impl Emit<Jump>; 2]` cannot be written as `[Jump; 2]`
 help: the following other types implement trait `Emit<T>`
   --> src/flat.rs
    |
-   | unsafe impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`
+   | impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`
 ...
-   | unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> for [E; N] {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `[E; N]`
+   | impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> for [E; N] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `[E; N]`
 note: required by a bound in `_::<impl Branch>::new`
   --> tests/compile-fail/emit_array_of_builders.rs:7:1
    |
@@ -40,11 +40,11 @@ error[E0277]: `[impl Emit<Jump>; 2]` cannot be written as `[Jump; 2]`
 help: the following other types implement trait `Emit<T>`
   --> src/flat.rs
    |
-   | unsafe impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`
+   | impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`
 ...
-   | unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> for [E; N] {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `[E; N]`
+   | impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> for [E; N] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `[E; N]`
 note: required by a bound in `_::<impl Branch>::new`
   --> tests/compile-fail/emit_array_of_builders.rs:7:1
    |
@@ -66,11 +66,11 @@ error[E0277]: `[impl Emit<Jump>; 2]` cannot be written as `[Jump; 2]`
 help: the following other types implement trait `Emit<T>`
   --> src/flat.rs
    |
-   | unsafe impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`
+   | impl<T: Flat, O: Offset> Emit<Near<[T], O>> for &[T] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&[T]`
 ...
-   | unsafe impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> for [E; N] {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `[E; N]`
+   | impl<T: Flat, O: Offset, E: Emit<T>, const N: usize> Emit<Near<[T], O>> for [E; N] {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `[E; N]`
 note: required by a bound in `_::<impl Branch>::new`
   --> tests/compile-fail/emit_array_of_builders.rs:7:1
    |

@@ -14,7 +14,7 @@ cargo test --test width              # Pointers of every width (i16, i32, i64), 
 cargo test --release --test width -- --ignored  # A region past 2 GiB (about 4 GB of memory)
 cargo test -p nearest --features serde --test serde  # The `serde` feature
 cargo test --test compile_fail       # Compile-fail tests (trybuild); TRYBUILD=overwrite to regenerate .stderr
-cargo run --example expr             # Examples (also: passes, inline, ir, gatt); they assert their results
+cargo run --example expr             # Examples (also: passes, inline, ir, gatt, json); they assert their results
 cargo bench --bench region           # Benchmarks (criterion)
 MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-strict-provenance" cargo +nightly-2026-11-17 miri test -p nearest --lib --test integration --test user_alloc --test no_alloc --test width  # Miri
 MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-strict-provenance" cargo +nightly-2026-11-17 miri test -p nearest --lib --test integration --test user_alloc --test no_alloc --test width --target i686-unknown-linux-gnu  # Miri, 32 bits (a `u64` aligned to 4); also `--target s390x-unknown-linux-gnu` (big-endian)
