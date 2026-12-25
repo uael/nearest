@@ -44,13 +44,13 @@ use crate::{
 ///
 /// A list has room for the elements that it is built from, or for as many as the `size_hint` of its
 /// iterator promises at least, if those are more. A loaded list is full. A `push` to a full list
-/// takes room for one more element if nothing stands after the list. Otherwise, it moves the list to
-/// new bytes, with room for twice as many elements and at least 4. What moves or is replaced leaves
-/// its bytes behind, so a region in an array, which does not grow, needs room for them too.
+/// takes room for one more element if nothing stands after the list. Otherwise, it moves the list
+/// to new bytes, with room for twice as many elements and at least 4. What moves or is replaced
+/// leaves its bytes behind, so a region in an array, which does not grow, needs room for them too.
 /// [`Region::byte_len`](crate::Region::byte_len) counts all of them. A list whose iterator has more
 /// items than it promises takes room ahead while it is built, at most half of what an array has
-/// left, and gives back what it does not fill, but for less than 8 bytes where its elements point to
-/// values of several alignments.
+/// left, and gives back what it does not fill, but for less than 8 bytes where its elements point
+/// to values of several alignments.
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -291,8 +291,8 @@ impl<T: ?Sized, O: Offset> Unpin for Near<T, O> where Pinned<T>: Unpin {}
 /// What can be checked when compiling is checked where a region uses `O`: `Self` is 2, 4 or 8
 /// bytes, `NonZero` and `Option<NonZero>` have its size, `NonZero` has its alignment, and
 /// [`LIMIT`](Offset::LIMIT) is a multiple of 8 that the integers of `Self` reach.
-// The derives of `core` bound each type parameter by their own trait: with these supertraits, a type
-// that is generic over `O: Offset` can have them.
+// The derives of `core` bound each type parameter by their own trait: with these supertraits, a
+// type that is generic over `O: Offset` can have them.
 pub unsafe trait Offset: Flat + Copy + fmt::Debug + Eq + Ord + Hash {
   /// A `Self` that is not zero, which is what a `Near` holds.
   ///
@@ -419,14 +419,14 @@ impl<T: Flat, O: Offset> Near<[T], O> {
   /// The iterator need not know how many items it has, as that of a parser does not. What the items
   /// point to stands after the list, so it moves up when the list grows, and the room that no item
   /// fills goes back in the end. So a region is built in one pass: its values stand in the order of
-  /// a copy, which a loader takes. A copy has as many bytes, or less than 8 fewer for each such list
-  /// whose items point to values of several alignments. An iterator whose `size_hint` promises all
-  /// its items saves the moves, and the room that the list takes ahead: a storage that does not grow
-  /// needs some bytes more than the region has in the end.
+  /// a copy, which a loader takes. A copy has as many bytes, or less than 8 fewer for each such
+  /// list whose items point to values of several alignments. An iterator whose `size_hint` promises
+  /// all its items saves the moves, and the room that the list takes ahead: a storage that does not
+  /// grow needs some bytes more than the region has in the end.
   ///
   /// During an edit, an [`Old`](crate::Old) that holds pointers can be one of the items, or inside
-  /// one. What it points to stays where it is. So the list keeps the room that it took ahead, and if
-  /// it grows after that, it moves, and leaves its old bytes in the region until you compact it.
+  /// one. What it points to stays where it is. So the list keeps the room that it took ahead, and
+  /// if it grows after that, it moves, and leaves its old bytes in the region until you compact it.
   ///
   /// # Examples
   ///

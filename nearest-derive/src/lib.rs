@@ -33,8 +33,8 @@ struct Flat {
   variants: Vec<Variant>,
 }
 
-/// A variant of an enum, or a struct. Below its tag stand its fields, in columns, as `quote` repeats
-/// them.
+/// A variant of an enum, or a struct. Below its tag stand its fields, in columns, as `quote`
+/// repeats them.
 #[derive(Default)]
 struct Variant {
   name: Option<Ident>,
@@ -207,8 +207,8 @@ impl Flat {
     }
   }
 
-  /// The parameters, the arguments and the `where` clause of the type, with more parameters and more
-  /// bounds.
+  /// The parameters, the arguments and the `where` clause of the type, with more parameters and
+  /// more bounds.
   fn generics(&self, params: &TokenStream, bounds: &TokenStream) -> [TokenStream; 3] {
     let mut generics = self.item.generics.clone();
     let params: Punctuated<GenericParam, Token![,]> = parse_quote!(#params);
@@ -378,8 +378,8 @@ impl Flat {
         }
       }
     });
-    // SAFETY: the caller has a valid `X` at `at`. The variant is read there by its name, so it is one
-    // of the type that the compiler has.
+    // SAFETY: the caller has a valid `X` at `at`. The variant is read there by its name, so it is
+    // one of the type that the compiler has.
     let shift = variants.iter().map(|v| {
       let (Variant { homes, offsets, .. }, path) = (v, v.path(&quote!(Self)));
       quote!(#path { .. } => { #(<#homes as ::nearest::Flat>::shift(base, at + #offsets, d);)* })
@@ -518,10 +518,10 @@ impl Flat {
     let doc = format!("The handle of a `{ident}` in a region: `Edit<'e, {ident}>`.");
     // A closure that makes each variant from its fields, which nothing calls. It compiles only if
     // the homes are the types of the fields of the type that the compiler has, which an attribute
-    // after this one can change: no stored type coerces to another. It also tells the dead-code lint
-    // that a variant is built. It stands in a safe function: an attribute can also turn a struct
-    // into a union, of which safe code writes one field and this macro reads another, and outside
-    // `unsafe` no field of a union is borrowed.
+    // after this one can change: no stored type coerces to another. It also tells the dead-code
+    // lint that a variant is built. It stands in a safe function: an attribute can also turn a
+    // struct into a union, of which safe code writes one field and this macro reads another, and
+    // outside `unsafe` no field of a union is borrowed.
     let made = variants.iter().filter(|v| !v.members.is_empty()).map(|v| {
       let (Variant { members, homes, binds, .. }, path) = (v, v.path(ident));
       let reads =
@@ -643,8 +643,8 @@ impl Variant {
     quote!(#ty #(::#name)*)
   }
 
-  /// The declaration `head` of a variant with its fields, whose types are `types`: `{ a: A }`, `(A)`,
-  /// or nothing. That of a struct has a `where` clause. The docs of a field end with `note`.
+  /// The declaration `head` of a variant with its fields, whose types are `types`: `{ a: A }`,
+  /// `(A)`, or nothing. That of a struct has a `where` clause. The docs of a field end with `note`.
   fn declare(
     &self,
     head: &TokenStream,
@@ -770,8 +770,8 @@ enum Place {
   Field,
 }
 
-/// What `#[flat(..)]` says: on a struct or a variant, the name of its constructor; on a field, that its
-/// parameter takes `impl Into<..>` (where `into` is written).
+/// What `#[flat(..)]` says: on a struct or a variant, the name of its constructor; on a field, that
+/// its parameter takes `impl Into<..>` (where `into` is written).
 #[derive(Default)]
 struct Args {
   rename: Option<Ident>,

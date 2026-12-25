@@ -342,8 +342,8 @@ struct Log {
   lines: Near<[u64]>,
 }
 
-/// The code of a storage may hold a handle of the region that a value is copied from. The copy reads
-/// the bytes of that region, so an edit that would move them panics.
+/// The code of a storage may hold a handle of the region that a value is copied from. The copy
+/// reads the bytes of that region, so an edit that would move them panics.
 #[test]
 fn a_region_does_not_grow_while_a_value_of_it_is_copied() {
   let long = "a".repeat(100);

@@ -101,8 +101,8 @@ fn inline(module: &mut Region<Module>, func: usize, block: usize, inst: usize) {
   blocks.push(Block::new([dst], Near::from_iter(rest.into_iter().rev()), end));
 }
 
-/// Moves the numbers of a copied block past the first `values` values and `blocks` blocks, which are
-/// those of the caller, and makes it jump to the block `after` where it returned.
+/// Moves the numbers of a copied block past the first `values` values and `blocks` blocks, which
+/// are those of the caller, and makes it jump to the block `after` where it returned.
 fn renumber(block: &mut Edit<Block>, values: u32, blocks: u32, after: u32) {
   let shift = |list: &mut [u32]| list.iter_mut().for_each(|v| *v += values);
   let shift_edge = |edge: &mut Edit<Edge>| {
@@ -280,7 +280,8 @@ fn main() {
   assert_eq!(m.funcs[SUM].blocks.len(), 4 + 3 + 1);
   assert_eq!(run(&m, SUM, &[6]), (10 * 4 + 16 + 25, 0));
 
-  // The copied body holds a call too, of the function as it is now. So one call computes two levels.
+  // The copied body holds a call too, of the function as it is now. So one call computes two
+  // levels.
   let factorial = FACTORIAL as usize;
   let (block, inst) = first_call(&m.funcs[factorial]).unwrap();
   inline(&mut m, factorial, block, inst);

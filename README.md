@@ -204,6 +204,20 @@ of a function in a compiler, a document, or an index that a program maps into me
 mostly read one saved format, look at [`rkyv`][rkyv] too, which has more types, such as hash maps.
 When you need an arena and no copies of it, look at [`bumpalo`][bumpalo].
 
+This is what a function of 10,000 instructions costs, with three arguments each, beside the same one
+made of `Vec`s:
+
+| | `Region` | `Vec`s |
+|---|---|---|
+| Build and drop it | 21 µs | 285 µs |
+| Clone it and drop the clone | 2.2 µs | 316 µs |
+| Read every argument | 10.7 µs | 9.3 µs |
+| Change every instruction | 1.6 µs | 3.0 µs |
+
+It takes 26 µs to compact the region, and 18 µs to load it from bytes with every check. These are
+times on Linux, with the allocator of glibc and an AMD EPYC 9V45, in December 2026.
+`cargo bench --bench region -- "beside vecs"` measures them.
+
 Some limits come with one buffer:
 
 - Each value has one pointer to it. For a graph, keep the nodes in a list and store their indices.

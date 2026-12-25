@@ -391,13 +391,13 @@ impl<S: Storage> Bump<S> {
   }
 }
 
-/// The bytes in use, in a clone of the storage, which is asked for as many bytes as were used up, so
-/// that the copy has the same room for edits: `extend` zeroes it when an edit needs it.
+/// The bytes in use, in a clone of the storage, which is asked for as many bytes as were used up,
+/// so that the copy has the same room for edits: `extend` zeroes it when an edit needs it.
 impl<S: Storage + Clone> Clone for Bump<S> {
   fn clone(&self) -> Self {
     let mut copy = Self::new(self.storage.clone(), self.max);
-    // SAFETY: `copy` lives, and nothing borrows it; its storage holds at least `self.len` bytes once
-    // `grow` returns, which are its own, so not those of `self`. They are copied as they are,
+    // SAFETY: `copy` lives, and nothing borrows it; its storage holds at least `self.len` bytes
+    // once `grow` returns, which are its own, so not those of `self`. They are copied as they are,
     // initialized or not.
     unsafe {
       Self::grow(&raw mut copy, self.len, self.cap);
@@ -744,8 +744,8 @@ pub unsafe fn move_elems<T: Flat, S: Storage>(buf: *mut Bump<S>, from: usize, to
 }
 
 /// What [`Flat`] says of the handle of a type whose handle is a [`Place`], which the getters give
-/// as a [`Plain`] for `plain` data, and as a `&mut` for the others. `$check` is what an edit asserts
-/// of the type when compiling, if anything.
+/// as a [`Plain`] for `plain` data, and as a `&mut` for the others. `$check` is what an edit
+/// asserts of the type when compiling, if anything.
 macro_rules! place {
   (@ $($check:expr)?) => {
     type Edit<'e, S: Storage + 'e> = Place<'e, Self, S>;
@@ -1142,8 +1142,8 @@ unsafe impl<T: Flat, O: Offset, E: Emit<T>> Emit<Option<Near<T, O>>> for Optiona
 /// let next = r.next.as_ref().unwrap();
 /// assert_eq!((next.value, next.next.is_none()), (3, true));
 /// ```
-// It is a function, and not an `Emit` for the `Option` of a builder, which would leave the type of a
-// plain `None` open.
+// It is a function, and not an `Emit` for the `Option` of a builder, which would leave the type of
+// a plain `None` open.
 pub const fn option<T: Flat, O: Offset>(
   value: Option<impl Emit<T>>,
 ) -> impl Emit<Option<Near<T, O>>> {
@@ -1324,8 +1324,8 @@ impl<O: Offset> List<O> {
   }
 
   /// Makes room for `more` elements. A list at the end of the buffer grows where it is, by what it
-  /// lacks. Any other one moves to a new block of twice the capacity at least, whose header gets the
-  /// length; the old block becomes garbage. Returns whether the list moved.
+  /// lacks. Any other one moves to a new block of twice the capacity at least, whose header gets
+  /// the length; the old block becomes garbage. Returns whether the list moved.
   ///
   /// # Safety
   /// `self` is a block of `T`s in the sink's buffer whose first `len` elements are valid.
@@ -1498,8 +1498,9 @@ impl<O: Offset> List<O> {
       let room = Bump::ahead(sink.buf, after / 4);
       let more = more.min(room / 2).max(size);
       let to = if after == 0 {
-        // What the next elements point to begins here, at a multiple of `ALIGN` if there is room, so
-        // that no gap is left before it in the end, unless values of several alignments stand there.
+        // What the next elements point to begins here, at a multiple of `ALIGN` if there is room,
+        // so that no gap is left before it in the end, unless values of several alignments stand
+        // there.
         tail.before |= mem::take(&mut sink.aligned);
         align_up(tail.at + more, ALIGN).min(tail.at + room.max(size))
       } else {
@@ -1535,8 +1536,8 @@ impl<O: Offset> List<O> {
   ///
   /// # Safety
   /// As for [`open`](Self::open), and `to` is a position after the elements, where the bytes up to
-  /// the end of the tail are allocated. It is a multiple of `sink.unit()` away from `tail.at`, unless
-  /// the tail is empty.
+  /// the end of the tail are allocated. It is a multiple of `sink.unit()` away from `tail.at`,
+  /// unless the tail is empty.
   unsafe fn slide<T: Flat, S: Storage>(
     &mut self,
     sink: &mut Sink<S>,
