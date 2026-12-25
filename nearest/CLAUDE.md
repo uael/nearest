@@ -379,9 +379,9 @@ in the order of a copy:
   (`Sink::moved`). Once there is one, the list moves instead, as after a `push`, and what comes after
   it then is a new tail.
 - The `Sink` knows which alignments were allocated. A list that grows sets those aside that came
-  before its tail (`Aligned`), so that the `u64` of a root leaves no gap after each list of strings.
-  A gap of less than `ALIGN` bytes stays where the tail itself has values of several alignments, or
-  where it began before the list was full.
+  before its tail (`Tail::before`), so that the `u64` of a root leaves no gap after each list of
+  strings. A gap of less than `ALIGN` bytes stays where the tail itself has values of several
+  alignments, or where it began before the list was full.
 - The list takes as much room again as it has, or an eighth of the tail if that is more, so that a
   long tail moves few times, but at most half of the room that the region has left. It asks the
   storage for more only when that is less than a quarter of the tail. So a block that was made large

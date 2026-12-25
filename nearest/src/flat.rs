@@ -416,16 +416,8 @@ pub struct Sink<S> {
   /// How many values with pointers came from another place of the region. What they point to stayed
   /// where it was, so it does not stand after them (see [`List::extend`]).
   pub(crate) moved: usize,
-  aligned: Aligned,
-}
-
-/// Whether something was allocated with each alignment, 1 to [`ALIGN`]. An allocation stores a
-/// constant there, which costs less than to keep the largest one.
-type Aligned = [bool; ALIGN.ilog2() as usize + 1];
-
-/// Adds the alignments of `from` to those of `to`.
-fn join(to: &mut Aligned, from: Aligned) {
-  to.iter_mut().zip(from).for_each(|(to, from)| *to |= from);
+  /// The alignments of what was allocated, one bit each, but for those that a [`Tail`] set aside.
+  aligned: usize,
 }
 
 impl<S: Storage> Sink<S> {
@@ -433,7 +425,7 @@ impl<S: Storage> Sink<S> {
   /// `buf` points to a live `Bump` while the sink is used, and every access to that `Bump`
   /// meanwhile goes through `buf` (its `me` during an edit).
   pub(crate) const unsafe fn new(buf: *mut Bump<S>) -> Self {
-    Self { buf, moved: 0, aligned: [false; _] }
+    Self { buf, moved: 0, aligned: 0 }
   }
 
   pub(crate) const fn buf(&self) -> *mut Bump<S> {
@@ -443,15 +435,15 @@ impl<S: Storage> Sink<S> {
   /// `size` bytes whose byte `inset` is aligned to `align`; returns their position.
   #[inline]
   pub(crate) fn alloc(&mut self, size: usize, align: usize, inset: usize) -> usize {
-    self.aligned[align.trailing_zeros() as usize] = true;
+    self.aligned |= align;
     // SAFETY: `buf` is live per `new`, and this reborrow ends with the statement.
     unsafe { Bump::alloc(self.buf, size, align, inset) }
   }
 
   /// The largest alignment that was allocated, since [`List::extend`] last began a tail: what moves
   /// by a multiple of it stays aligned.
-  fn unit(&self) -> usize {
-    1 << self.aligned.iter().rposition(|is| *is).unwrap_or(0)
+  const fn unit(&self) -> usize {
+    1 << (self.aligned | 1).ilog2()
   }
 
   /// # Safety
@@ -1271,6 +1263,9 @@ struct Tail {
   at: usize,
   /// The `moved` of the sink when the tail was empty.
   moved: usize,
+  /// The alignments that the sink had when the tail was empty, set aside while the list grows: they
+  /// do not count for what moves the tail.
+  before: usize,
 }
 
 impl Tail {
@@ -1370,7 +1365,7 @@ impl<O: Offset> List<O> {
   /// Appends the items. A full list with nothing after it but what the items so far point to grows
   /// where it is ([`open`](Self::open)), and in the end gives back the room that it did not fill.
   /// So the values stand in the order of a copy, however many items there are. A gap of less than
-  /// [`ALIGN`] bytes can stay after the list, where the region has values of several alignments. Any
+  /// [`ALIGN`] bytes can stay after the list, where its elements point to several alignments. Any
   /// other full list moves, and keeps its room then, as after a `push`: else lists that take items
   /// in turn would move each time.
   ///
@@ -1384,8 +1379,6 @@ impl<O: Offset> List<O> {
     // The room that the list keeps: what it had before, or what its last move made.
     let mut cap = self.cap;
     let mut tail = self.tail::<T, _>(sink);
-    // The alignments of the sink before the tail began, which do not count for it.
-    let mut before = Aligned::default();
     loop {
       // Fast path: fill the room in one internal iteration, with no growth check. Plain values
       // are written straight through `base`, which is read again after anything else, since
@@ -1418,7 +1411,7 @@ impl<O: Offset> List<O> {
       // moved here. Then element `len` is within the room.
       unsafe {
         if let Some(tail) = tail.as_mut().filter(|tail| tail.moved == sink.moved) {
-          self.open::<T, _>(sink, tail, &mut before);
+          self.open::<T, _>(sink, tail);
         } else {
           self.move_block::<T, _>(sink, 1);
           cap = self.cap;
@@ -1434,7 +1427,6 @@ impl<O: Offset> List<O> {
       // SAFETY: per the caller; the items wrote the tail.
       unsafe { self.close::<T, _>(sink, tail, cap) };
     }
-    join(&mut sink.aligned, before);
   }
 
   /// What stands after the list, if that is nothing yet.
@@ -1442,7 +1434,7 @@ impl<O: Offset> List<O> {
     let at = self.elem::<T>(self.cap);
     // SAFETY: the sink's buffer is live.
     let end = unsafe { (*sink.buf).len };
-    (at == end).then_some(Tail { first: self.len, at, moved: sink.moved })
+    (at == end).then_some(Tail { first: self.len, at, moved: sink.moved, before: 0 })
   }
 
   /// Makes room for one more element at least, where the list is: moves up what stands after it.
@@ -1454,14 +1446,8 @@ impl<O: Offset> List<O> {
   /// used up first.
   ///
   /// # Safety
-  /// As for [`reserve`](Self::reserve), and `tail` is what stands after the list. The caller joins
-  /// `before` to the alignments of the sink again once the list is complete.
-  unsafe fn open<T: Flat, S: Storage>(
-    &mut self,
-    sink: &mut Sink<S>,
-    tail: &mut Tail,
-    before: &mut Aligned,
-  ) {
+  /// As for [`reserve`](Self::reserve), and `tail` is what stands after the list.
+  unsafe fn open<T: Flat, S: Storage>(&mut self, sink: &mut Sink<S>, tail: &mut Tail) {
     let size = size_of::<T>();
     // SAFETY: the sink's buffer is live, and each access ends with its statement. The tail moves
     // within the bytes that it had and the new ones.
@@ -1473,7 +1459,7 @@ impl<O: Offset> List<O> {
       let to = if after == 0 {
         // What the next elements point to begins here, at a multiple of `ALIGN` if there is room, so
         // that no gap is left before it in the end, unless values of several alignments stand there.
-        join(before, mem::take(&mut sink.aligned));
+        tail.before |= mem::take(&mut sink.aligned);
         align_up(tail.at + more, ALIGN).min(tail.at + room.max(size))
       } else {
         tail.at + align_up(more, sink.unit())
@@ -1499,6 +1485,8 @@ impl<O: Offset> List<O> {
         (*sink.buf).len = to + after;
       }
     }
+    // They count for the tail of a list around this one.
+    sink.aligned |= tail.before;
   }
 
   /// Moves the tail, `after` bytes, to `to`, and ends the room of the list there. The bytes that it
