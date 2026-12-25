@@ -127,6 +127,42 @@ fn a_storage_shorter_than_a_growth() {
   assert_eq!(r.items[..], [1, 2]);
 }
 
+/// A list that grows takes room for its next elements, but leaves some of a storage that does not
+/// grow to what they point to.
+#[test]
+fn a_list_that_grows_in_a_slice() {
+  let mut words = vec![MaybeUninit::<nearest::Word>::uninit(); 1 << 10];
+  for n in lengths().filter(|n| *n < 1000) {
+    let build = |known| Lst::<Inst>::new(list(known, (0..n).map(|i| Inst::new(1, [i, i, i]))));
+    let known = region(build(true));
+    let room = known.byte_len() / 8 + 4 * size_of::<Inst>() + 8;
+    let words = &mut words[..(known.byte_len() + room) / size_of::<nearest::Word>()];
+    assert_eq!(nearest::Region::new_in(build(false), words).as_bytes(), known.as_bytes(), "{n}");
+  }
+}
+
+/// A storage can hold any number of bytes: a list that grows uses the last ones too.
+#[test]
+fn a_list_that_grows_uses_every_byte() {
+  /// The first bytes of an array.
+  struct First([MaybeUninit<nearest::Word>; 8], usize);
+  // SAFETY: the bytes are those of an array, which is a storage, but for some at its end.
+  unsafe impl nearest::Storage for First {
+    unsafe fn bytes(this: *const Self) -> NonNull<[u8]> {
+      // SAFETY: per the caller.
+      let (all, len) = unsafe { (nearest::Storage::bytes(&raw const (*this).0), (*this).1) };
+      NonNull::slice_from_raw_parts(all.cast(), len)
+    }
+  }
+  for n in 1..12_u32 {
+    let len = size_of::<Near<[u32]>>() + 2 * size_of::<i32>() + n as usize * size_of::<u32>();
+    let storage = First([MaybeUninit::uninit(); 8], len);
+    let r = nearest::Region::<Near<[u32]>, _>::new_in(list(false, 0..n), storage);
+    assert!(r.iter().copied().eq(0..n));
+    assert_eq!(r.byte_len(), len);
+  }
+}
+
 /// A storage too small for a value panics, and for an image is `Error::Alloc`.
 #[test]
 fn a_storage_too_small() {
@@ -188,28 +224,44 @@ fn a_storage_grows_only_to_more_bytes() {
   assert_eq!(unsafe { Storage::bytes(&raw const words) }.len(), 16);
 }
 
+/// `Moving`, with the size of each block that it gave.
+#[derive(Clone, Default)]
+struct Asked(std::rc::Rc<Cell<Vec<usize>>>);
+
+// SAFETY: every block is one of `Moving`.
+unsafe impl Allocator for Asked {
+  fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+    let mut sizes = self.0.take();
+    sizes.push(layout.size());
+    self.0.set(sizes);
+    Moving.allocate(layout)
+  }
+  unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
+    // SAFETY: a block of `Moving`, which fits `layout`.
+    unsafe { Moving.deallocate(block, layout) }
+  }
+}
+
+/// A region is built in one pass and one allocation, in a block made beforehand: twice the bytes of
+/// the value are enough, also when none of its lists knows how many items it gets.
+#[test]
+fn a_region_is_built_in_one_block() {
+  let inst = |i: u32| Inst::new(i as u8, list(false, 0..i % 5));
+  let block = |b: u32| Block::new(b, list(false, (0..b % 9).map(inst)), None);
+  let blocks = || Lst::<Block>::new(list(false, (0..20).map(block)));
+  let len = region(blocks()).byte_len();
+  let asked = Asked::default();
+  let mut buf = nearest::Buf::new(asked.clone());
+  nearest::Storage::grow(&mut buf, 2 * len);
+  let r = nearest::Region::new_in(blocks(), buf);
+  assert_eq!(asked.0.take(), [2 * len]);
+  assert_eq!(r.as_bytes(), region(&*r).as_bytes());
+}
+
 /// A clone asks for one block, with the room that the region had for its next edits and not the
 /// room of `reserve`, and zeroes that room when an edit uses it, as the region does.
 #[test]
 fn a_clone_leaves_the_reserved_room() {
-  /// `Moving`, with the size of each block that it gave.
-  #[derive(Clone, Default)]
-  struct Asked(std::rc::Rc<Cell<Vec<usize>>>);
-
-  // SAFETY: every block is one of `Moving`.
-  unsafe impl Allocator for Asked {
-    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-      let mut sizes = self.0.take();
-      sizes.push(layout.size());
-      self.0.set(sizes);
-      Moving.allocate(layout)
-    }
-    unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
-      // SAFETY: a block of `Moving`, which fits `layout`.
-      unsafe { Moving.deallocate(block, layout) }
-    }
-  }
-
   let asked = Asked::default();
   let mut r = nearest::Region::new_in(Lst::<u8>::new([1, 2]), nearest::Buf::new(asked.clone()));
   r.reserve(4096);

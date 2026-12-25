@@ -178,6 +178,8 @@ variants at its end: [`view`][view] says when its old files still load.
 - [`#[flat]`][flat] makes a struct or an enum storable. Its page lists what it generates.
 - [`Near<T>`][Near] is a pointer, `Near<[T]>` a list and `Near<str>` a string. An
   `Option<Near<T>>` is the size of a `Near<T>`, and [`option`][option] builds one.
+  [`Near::from_iter`][from_iter] takes the items of any iterator, so a parser builds a region in one
+  pass.
 - [`Offset`][Offset] is the integer that a `Near` holds. The default `i32` reaches 2 GiB, `i16`
   makes pointers of 2 bytes and `i64` pointers of 8. With the offsets and the numbers of a fixed
   byte order, the bytes are the same on every machine.
@@ -231,6 +233,7 @@ additional terms or conditions.
 [Old]: https://docs.rs/nearest/latest/nearest/struct.Old.html
 [pin]: https://docs.rs/nearest/latest/nearest/struct.Place.html#method.pin
 [view]: https://docs.rs/nearest/latest/nearest/fn.view.html
+[from_iter]: https://docs.rs/nearest/latest/nearest/struct.Near.html#method.from_iter
 [from_bytes]: https://docs.rs/nearest/latest/nearest/struct.Region.html#method.from_bytes
 [as_bytes]: https://docs.rs/nearest/latest/nearest/struct.Region.html#method.as_bytes
 [flat]: https://docs.rs/nearest/latest/nearest/attr.flat.html

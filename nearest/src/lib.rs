@@ -6,6 +6,7 @@
 //! [Old]: Old
 //! [pin]: Place::pin
 //! [view]: view
+//! [from_iter]: Near::from_iter
 //! [from_bytes]: Region::from_bytes
 //! [as_bytes]: Region::as_bytes
 //! [flat]: macro@flat

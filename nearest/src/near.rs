@@ -47,7 +47,10 @@ use crate::{
 /// takes room for one more element if nothing stands after the list. Otherwise, it moves the list to
 /// new bytes, with room for twice as many elements and at least 4. What moves or is replaced leaves
 /// its bytes behind, so a region in an array, which does not grow, needs room for them too.
-/// [`Region::byte_len`](crate::Region::byte_len) counts all of them.
+/// [`Region::byte_len`](crate::Region::byte_len) counts all of them. A list whose iterator has more
+/// items than it promises takes room ahead while it is built, at most half of what an array has
+/// left, and gives back what it does not fill, but for less than 8 bytes where its elements point to
+/// values of several alignments.
 ///
 /// ```
 /// use nearest::{Near, Region, flat};
@@ -413,10 +416,17 @@ impl<T: Flat, O: Offset> Near<T, O> {
 impl<T: Flat, O: Offset> Near<[T], O> {
   /// Returns the builder of a list of the items of an iterator.
   ///
-  /// The iterator can be one that does not know how many items it has, such as a parser: a list of
-  /// items without pointers then grows where it is, and takes the bytes of its items alone. One of
-  /// items with pointers, whose pointees stand after the list, moves as it grows, unless the lower
-  /// bound of the iterator's `size_hint` is their number.
+  /// The iterator need not know how many items it has, as that of a parser does not. What the items
+  /// point to stands after the list, so it moves up when the list grows, and the room that no item
+  /// fills goes back in the end. So a region is built in one pass: its values stand in the order of
+  /// a copy, which a loader takes. A copy has as many bytes, or less than 8 fewer for each such list
+  /// whose items point to values of several alignments. An iterator whose `size_hint` promises all
+  /// its items saves the moves, and the room that the list takes ahead: a storage that does not grow
+  /// needs some bytes more than the region has in the end.
+  ///
+  /// During an edit, an [`Old`](crate::Old) that holds pointers can be one of the items, or inside
+  /// one. What it points to stays where it is. So the list keeps the room that it took ahead, and if
+  /// it grows after that, it moves, and leaves its old bytes in the region until you compact it.
   ///
   /// # Examples
   ///
@@ -424,13 +434,16 @@ impl<T: Flat, O: Offset> Near<[T], O> {
   /// use nearest::{Near, Region, flat};
   ///
   /// #[flat]
-  /// struct Row { cells: Near<[u32]> }
+  /// struct Text { lines: Near<[Line]> }
+  /// #[flat]
+  /// struct Line { words: Near<[Near<str>]> }
   ///
-  /// let cells = "1 22 333".split(' ').map(|cell| cell.parse::<u32>().unwrap());
-  /// let r = Region::new(Row::new(Near::from_iter(cells)));
-  /// assert_eq!(r.cells[..], [1, 22, 333]);
-  /// // A copy without what the list left behind is no smaller.
-  /// assert_eq!(r.byte_len(), Region::new(&*r).byte_len());
+  /// // Neither `lines` nor `split` knows how many items it has.
+  /// let lines = "one pass\nis enough".lines();
+  /// let lines = lines.map(|line| Line::new(Near::from_iter(line.split(' '))));
+  /// let text = Region::new(Text::new(Near::from_iter(lines)));
+  /// assert_eq!(&*text.lines[1].words[0], "is");
+  /// assert_eq!(text.as_bytes(), Region::new(&*text).as_bytes());
   /// ```
   pub const fn from_iter<I: IntoIterator<Item: Emit<T>>>(items: I) -> impl Emit<Self> {
     Seq(items)

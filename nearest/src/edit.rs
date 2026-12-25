@@ -563,6 +563,7 @@ unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
     unsafe {
       if ptr::addr_eq(self.buf, sink.buf()) {
         relocate::<T, Z>(sink.buf(), self.at, at);
+        sink.moved += usize::from(T::LAYOUT.holds_eager_aims());
       } else {
         let _held = Bump::hold(self.buf);
         write_copy(&*Bump::ptr(self.buf).add(self.at).cast::<T>(), sink, at);
@@ -593,7 +594,7 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
     // SAFETY: `list` is the list the handle points to; if it moved, the handle's pointer is
     // aimed at the new block, which has all the elements.
     unsafe {
-      if list.reserve::<T, S>(&mut sink, 1, 0) {
+      if list.reserve::<T, S>(&mut sink, 1) {
         sink.link::<O>(self.position(), list.head);
       }
     }
@@ -867,9 +868,10 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
 
 /// Appends the items of an iterator to a list.
 ///
-/// The list grows once for as many items as the lower bound of the iterator's `size_hint` says, and
-/// as [`push`](Place::push) does for the others. If the iterator panics, the list keeps the elements
-/// that it had.
+/// The list grows once for as many items as the lower bound of the iterator's `size_hint` says. If
+/// there are more, a list that does not stand at the end of the region moves there, and then takes
+/// them as [`Near::from_iter`] does. If the iterator panics, the list keeps the elements that it
+/// had.
 ///
 /// # Examples
 ///
@@ -894,7 +896,7 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e, E: Emit<T>> Extend<E> for Place<'e
     // elements stay where they are. Only the capacity is written before, once the block has it.
     unsafe {
       let mut sink = Sink::new(buf);
-      list.reserve::<T, S>(&mut sink, items.size_hint().0, 0);
+      list.reserve::<T, S>(&mut sink, items.size_hint().0);
       list.extend(&mut sink, items);
       list.finish(&mut sink, self.position());
     }
@@ -1004,7 +1006,7 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
     // and the new handle borrows this one.
     unsafe {
       let mut sink = Sink::new(buf);
-      let t = sink.alloc(size_of::<T>(), align_of::<T>());
+      let t = sink.alloc(size_of::<T>(), align_of::<T>(), 0);
       value.emit(&mut sink, t);
       sink.link::<O>(at, t);
       T::reference(T::edit(buf, t))

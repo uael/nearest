@@ -81,8 +81,9 @@ every target: an `i64` pointer to an `i32` one is refused on 32 bits too, where 
 
 **The elements of a list are aligned** by position, and so by address. A block comes from
 `List::new` (a builder, a list that moves as it grows, a copy) or from a load, where `puns` checks
-the alignment of the aim. Every other operation moves elements within a block, makes the block
-longer or re-aims the pointer to it, and a clone keeps the positions.
+the alignment of the aim. A list that grows moves the blocks after it by a multiple of their
+alignments (`Sink::unit`, see [Lists](#lists)). Every other operation moves elements within a block,
+makes the block longer or re-aims the pointer to it, and a clone keeps the positions.
 `the_elements_of_a_list_are_aligned_as_declared` (`tests/layouts.rs`) makes a list each such way.
 
 ## Offsets
@@ -185,13 +186,16 @@ the only moves are `Old` (affine, one use) and list operations.
 
 Nothing that held a value is freed, and bytes no longer reachable from the root are never written
 again, but for the spare room of a list, into which no `Old` leads. Positions stay valid when the
-buffer grows. So an `Old` stays intact, with all it points to, for the whole edit.
+buffer grows, and only what a builder has just written moves, before anything but the elements of
+its list leads to it ([Lists](#lists)). So an `Old` stays intact, with all it points to, for the
+whole edit.
 
 ### Copies and moves
 
 A deep copy (`write_copy`) never reads the buffer it writes: a `&T` into a region cannot coexist
 with a handle of it, and an `Old` of the same region is moved, not copied. A move (`move_elems`)
-only writes the destination, and allocates nothing.
+only writes the destination, and allocates nothing. `List::slide` moves a tail onto itself, and
+zeroes what it leaves.
 
 ### A panic leaves a valid value
 
@@ -363,11 +367,30 @@ is used to its last byte. Any other full list moves to a new block of twice the 
 pointer is aimed again.
 
 A list that takes the items of an iterator (a builder, `extend`) reserves the lower bound of the
-size hint. For the items after it, a list at the end takes as much room again as it has, as far as
-that room is zeroed already, and gives back what it did not fill (`List::extend`). That is still
-zero, as [the bytes in use](#the-bytes-in-use) need. It keeps the room that it had before, which can
-hold elements that left it, and the room of a move, or lists that take items in turn would move each
-time. If the iterator yields less than its hint, the list keeps its spare room.
+size hint. If the iterator yields less, the list keeps its spare room. If it yields more, the list
+grows where it is (`List::extend`), so that a parser builds a region in one pass, whose values stand
+in the order of a copy:
+
+- What stands after the list is then only what its new elements point to. All that was being written
+  before them has a lower position. So this tail moves up, by a multiple of its largest alignment,
+  and the new elements are aimed again. A pointer within the tail moves with its pointee.
+- An `Old` breaks this, because what it points to stays where it was: a pointer in the tail, or one
+  of an element, can lead out of the tail. The `Sink` counts each `Old` with pointers that it takes
+  (`Sink::moved`). Once there is one, the list moves instead, as after a `push`, and what comes after
+  it then is a new tail.
+- The `Sink` knows which alignments were allocated. A list that grows sets those aside that came
+  before its tail (`Tail::before`), so that the `u64` of a root leaves no gap after each list of
+  strings. A gap of less than `ALIGN` bytes stays where the tail itself has values of several
+  alignments, or where it began before the list was full.
+- The list takes as much room again as it has, or an eighth of the tail if that is more, so that a
+  long tail moves few times, but at most half of the room that the region has left. It asks the
+  storage for more only when that is less than a quarter of the tail. So a block that was made large
+  enough beforehand stays the only one (`a_region_is_built_in_one_block`), and a list grows in a
+  storage of a fixed size too.
+- In the end the tail moves back over the room that was not filled, and the bytes that it leaves are
+  zeroed, as [the bytes in use](#the-bytes-in-use) need.
+- The list keeps the room that it had before, which can hold elements that left it, and the room of
+  a move, or lists that take items in turn would move each time.
 
 ## The pinned view
 

@@ -78,18 +78,30 @@ pub unsafe trait Storage {
 /// goes back to the allocator when the storage is dropped. When the allocator does not give a
 /// block, the storage stays as it was.
 ///
+/// A region asks for a block of twice the size when it runs out of room. If you know about how many
+/// bytes it takes, as a parser does from the length of its input, make the block first with
+/// [`grow`](Storage::grow): then the region is built in one allocation.
+///
 /// # Examples
 ///
 /// ```
 /// use std::alloc::System;
 ///
-/// use nearest::{Buf, Near, Region, flat};
+/// use nearest::{Buf, Near, Region, Storage, flat};
 ///
 /// #[flat]
 /// struct Msg { id: u8, body: Near<str> }
 ///
 /// let r = Region::new_in(Msg::new(1, "hi"), Buf::new(System));
 /// assert_eq!(&*r.body, "hi");
+///
+/// // The words of a text, in one block. It has more bytes than the words can take, because their
+/// // list takes room ahead while it grows.
+/// let text = "a parser knows how long its input is";
+/// let mut block = Buf::new(System);
+/// block.grow(16 * text.len());
+/// let words = Region::<Near<[Near<str>]>, _>::new_in(Near::from_iter(text.split(' ')), block);
+/// assert_eq!(&*words[6], "input");
 /// ```
 pub struct Buf<A: Allocator> {
   /// The block, empty if there is none.
