@@ -124,6 +124,10 @@ pub const fn variant_offset<T: Pun>(variant: usize, field: usize) -> usize {
   T::LAYOUT.variant_field(variant, field).offset()
 }
 
+/// The most bytes that a region zeroes before it needs them. So few are still in the cache when
+/// they are written, and a storage much larger than the region stays untouched.
+const STEP: usize = 4096;
+
 /// The bytes of a region and what the region knows of them, without the type of its root: what
 /// handles, builders and moved values reach.
 ///
@@ -287,9 +291,10 @@ impl<S: Storage> Bump<S> {
     }
   }
 
-  /// Makes `end` bytes available, if the storage gives them: zeroes the bytes past `cap`, twice as
-  /// many as are in use and at least 64, asking the storage for more first if it holds fewer than
-  /// `end`. Returns whether they are, and otherwise zeroes what the storage holds.
+  /// Makes `end` bytes available, if the storage gives them: zeroes the bytes past `cap`, as many
+  /// again as there are, but from 64 to [`STEP`] unless `end` needs more, asking the storage for
+  /// more first if it holds fewer than `end`. Returns whether they are, and otherwise zeroes what
+  /// the storage holds.
   ///
   /// # Safety
   /// As for [`alloc`](Self::alloc).
@@ -300,9 +305,8 @@ impl<S: Storage> Bump<S> {
       if end > max {
         return false;
       }
-      let want = end.max(cap.saturating_mul(2)).max(64).min(max);
-      Self::have(this, end, want);
-      let to = want.min(Self::room(this));
+      Self::ask(this, end);
+      let to = end.max(cap + cap.clamp(64, STEP)).min(max).min(Self::room(this));
       if to > cap {
         Self::ptr(this).add(cap).write_bytes(0, to - cap);
         (*this).cap = to;
@@ -311,8 +315,10 @@ impl<S: Storage> Bump<S> {
     }
   }
 
-  /// How many zeroed bytes stand after those in use: `more` or above, if the storage gives them,
-  /// and otherwise a half of `more`, a quarter, and so on, for an allocator that is near its limit.
+  /// How many bytes the region can take without a growth of its storage: `more` or above, if the
+  /// storage gives them, and otherwise a half of `more`, a quarter, and so on, for an allocator
+  /// that is near its limit. It counts at most as many as are in use, or 64, so that a list which
+  /// begins in a large storage does not grow as if all of it were its own.
   ///
   /// # Safety
   /// As for [`alloc`](Self::alloc).
@@ -321,12 +327,23 @@ impl<S: Storage> Bump<S> {
     unsafe {
       loop {
         let end = (*this).len.saturating_add(more).min((*this).max);
-        if end <= (*this).cap || Self::fill(this, end) {
-          return (*this).cap - (*this).len;
+        if Self::ask(this, end) {
+          let (len, max) = ((*this).len, (*this).max);
+          return (Self::room(this).min(max) - len).min(len.max(64));
         }
         more /= 2;
       }
     }
+  }
+
+  /// [`have`](Self::have) for an edit, which wants twice the bytes that the storage holds, and at
+  /// least 64.
+  ///
+  /// # Safety
+  /// As for [`alloc`](Self::alloc).
+  unsafe fn ask(this: *mut Self, end: usize) -> bool {
+    // SAFETY: per the caller.
+    unsafe { Self::have(this, end, end.max(Self::room(this).saturating_mul(2)).max(64)) }
   }
 
   /// Makes the storage hold at least `end` bytes, asking it for `want`, at most the limit, or for
@@ -391,8 +408,8 @@ impl<S: Storage> Bump<S> {
   }
 }
 
-/// The bytes in use, in a clone of the storage, which is asked for as many bytes as were used up,
-/// so that the copy has the same room for edits: `extend` zeroes it when an edit needs it.
+/// The bytes in use, in a clone of the storage, which is asked for as many bytes as the region
+/// zeroed, so that the copy has room for a small edit too: `extend` zeroes it when one needs it.
 impl<S: Storage + Clone> Clone for Bump<S> {
   fn clone(&self) -> Self {
     let mut copy = Self::new(self.storage.clone(), self.max);
@@ -971,9 +988,10 @@ unsafe fn copy_str<O: Offset, S: Storage>(sink: &mut Sink<S>, at: usize, s: &str
 /// this crate implements it.
 ///
 /// # Safety
-/// `open` gives a position in the sink that is allocated for a `T`, and gives the same one each time.
-// `Written` is an associated type of a type parameter. So a builder has one way to a value of it, the
-// `emit` that takes its slot, and cannot return before the place is written.
+/// `open` gives a position in the sink that is allocated for a `T`, and gives the same one each
+/// time.
+// `Written` is an associated type of a type parameter. So a builder has one way to a value of it,
+// the `emit` that takes its slot, and cannot return before the place is written.
 pub unsafe trait Slot<T>: Sized {
   /// The proof that the place is written, which `emit` returns.
   type Written;
@@ -991,8 +1009,8 @@ pub unsafe trait Slot<T>: Sized {
   /// The proof that the place is written.
   ///
   /// # Safety
-  /// A valid `T` is there. All that it points to was allocated in the sink since this slot was made,
-  /// or [`Sink::moved`] counts it: a list that grows moves what its items allocated.
+  /// A valid `T` is there. All that it points to was allocated in the sink since this slot was
+  /// made, or [`Sink::moved`] counts it: a list that grows moves what its items allocated.
   #[doc(hidden)]
   unsafe fn written(self) -> Self::Written;
 }
@@ -1116,7 +1134,8 @@ unsafe impl<T, S: Storage> Slot<T> for Blank<'_, T, S> {
 ///
 /// What nests in itself, such as a list of lists, needs one too: the type of a builder holds those
 /// of the builders inside, so that of a function that calls itself would hold itself. The builders
-/// of a list and of its items are alive at once, so they share the text that they read, in a `Cell`:
+/// of a list and of its items are alive at once, so they share the text that they read, in a
+/// `Cell`:
 ///
 /// ```
 /// use core::{cell::Cell, iter};
@@ -1161,8 +1180,8 @@ unsafe impl<T, S: Storage> Slot<T> for Blank<'_, T, S> {
 /// - The variant is chosen before its fields are written. A parser that learns it only after the
 ///   first field, as for `a + b`, looks ahead, or wraps the value during an edit with
 ///   [`update`](crate::Place::update).
-/// - `emit` writes a value or panics. To refuse a text, keep the error beside it, end the lists, and
-///   return the error in place of the region.
+/// - `emit` writes a value or panics. To refuse a text, keep the error beside it, end the lists,
+///   and return the error in place of the region.
 /// - Each level takes a call, so bound the depth of a text that you do not trust.
 ///
 /// [`examples/json.rs`](https://github.com/uael/nearest/blob/main/nearest/examples/json.rs) shows
