@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.9.0](https://github.com/uael/nearest/compare/v0.8.1...v0.9.0) - 2026-12-25
 
+### From 0.8
+
+nearest 0.9 needs Rust 1.100, and its values are checked by puns 0.3. The bytes of a value are the same, so what 0.8 saved loads as it is.
+
+| 0.8 | 0.9 |
+|---|---|
+| `Near::new(x)` for an optional pointer | `option(Some(x))` |
+| `PlainEdit<T>`, `ListEdit<T>`, `OptionEdit<T>`, `StrEdit` | one type, `Edit<T>`, `Edit<Near<[T]>>`, `Edit<Option<Near<T>>>`, `Edit<Near<str>>` |
+| `list.iter_pin_mut()` on a handle | `list.pin().iter_pin_mut()` |
+| `*r.edit().pair() = [1, 2]`, where `pair` is an array | `r.edit().pair().set([1, 2])`, or `**r.edit().pair() = [1, 2]` |
+| `Region::new_in(storage, value)` | `Region::new_in(value, storage)` |
+| `Inline::<512>::default()` | an array, `[const { MaybeUninit::<Word>::uninit() }; 64]` with 8 bytes a `Word`, or a slice of one |
+| `Heap::with_capacity(n)` | `region.reserve(n)`, in the default storage `Buf` |
+| your own `Storage` | the same trait with two other methods, `bytes` and `grow` |
+| `view_with(bytes, scratch)`, `Pending`, `Error::ScratchFull` | `view(bytes)`: a check takes no memory from its caller |
+| `from_bytes_with(bytes, scratch)` | `from_bytes(bytes)`, or `from_bytes_in(bytes, storage)` |
+| `as_bytes` of an edited region is `None` | most often `Some`, and a load can refuse the bytes of an edited region: save those of `Region::new(&*region)`, as before |
+| `from_bytes_unchecked(bytes)` | `from_bytes_unchecked_in(bytes, storage)` |
+| `Error::Invalid(offset)`, `Error::StorageFull` | `Error::Invalid(puns::Error)`, `Error::Alloc` |
+| `puns::view_ref`, from a value to the next version of its type | `view` of the bytes of the value |
+| your own `Offset` | the trait has no `ENDIAN`, and its `NonZero` implements `Pun` |
+| a generic `#[flat]` type bounded by `Pun` | bounded by `Flat` |
+| `#[cfg]` on a field or a variant of a `#[flat]` type | refused: put it on the type |
+| a constructor for a variant written `V()` or `V {}` | the value itself, `V()` or `V {}` |
+
 ### Added
 
 - [**breaking**] store an `Option` of any type ([#85](https://github.com/uael/nearest/pull/85))
