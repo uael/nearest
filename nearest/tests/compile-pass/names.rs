@@ -7,7 +7,10 @@ use nearest::{Near, Region, flat, option};
 macro_rules! statics {
   ($($name:ident)*) => { $(static $name: u8 = 0;)* };
 }
-statics!(a at b buf d e edit f f0 f1 n offset place s sink slot t this value x);
+statics!(
+  a after at b base buf changed d e edit f f0 f1 i id memory merged n offset p place read s sample
+  samples sink slot t tags this value values x
+);
 
 #[flat]
 #[derive(Clone, Copy)]

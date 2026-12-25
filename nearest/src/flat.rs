@@ -88,36 +88,6 @@ pub const fn reach(fields: &[u64]) -> u64 {
   least
 }
 
-/// Checks that the enum `T`, which has fields, has the `N` variants that `#[flat]` read, with the
-/// tags 0, 1, .. that it writes.
-///
-/// The attribute sees the variants as they are written, and a `cfg` or another attribute may change
-/// them after it. The derive of `puns` proves on a value of each variant, made by its name, that
-/// these tags are those of the type that the compiler has.
-pub const fn numbered<T: Pun, const N: usize>() {
-  const {
-    let mut i = 0;
-    while i < N {
-      assert!(
-        T::LAYOUT.variant_tag(i) == i as u128,
-        "`#[flat]` numbers the variants of an enum in order, and another attribute changed that"
-      );
-      i += 1;
-    }
-  };
-}
-
-/// Checks that the enum `T`, which has no fields, is one byte: its tag, which `#[flat]` writes as a
-/// `u8`.
-pub const fn byte_tag<T>() {
-  const {
-    assert!(
-      size_of::<T>() == 1,
-      "a `#[flat]` enum without fields is one byte, and another attribute changed its `repr`"
-    );
-  };
-}
-
 /// The offset of a field of a variant of the enum `T`, in the type that the compiler has.
 #[must_use]
 pub const fn variant_offset<T: Pun>(variant: usize, field: usize) -> usize {
@@ -515,6 +485,32 @@ unsafe fn read_len<O: Offset, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize
   unsafe { Bump::ptr(buf).add(at).cast::<O>().read_unaligned().to_isize().cast_unsigned() }
 }
 
+/// Makes the enum at `at` its `V`th variant: writes its tag, and no other byte. An enum whose tag
+/// is in a niche of a field, such as an `Option` of a pointer, has it there.
+///
+/// # Safety
+/// `at` is allocated in the sink for a `T`, and the fields of that variant are written there,
+/// before or after.
+pub unsafe fn write_tag<T: Pun, const V: usize, S: Storage>(sink: &mut Sink<S>, at: usize) {
+  // SAFETY: per the caller.
+  unsafe { puns::set_variant::<T, V>(Bump::ptr(sink.buf).add(at).cast()) }
+}
+
+/// Copies `src`, an enum without fields, to `at`: its tag, one byte.
+///
+/// # Safety
+/// `at` is allocated in the sink for a `T`.
+pub unsafe fn copy_tag<T, S: Storage>(src: &T, sink: &mut Sink<S>, at: usize) {
+  const {
+    assert!(
+      size_of::<T>() == 1,
+      "a `#[flat]` enum without fields is one byte, and another attribute changed its `repr`"
+    );
+  };
+  // SAFETY: the byte of `src` is its tag, which is initialized; the rest per the caller.
+  unsafe { sink.write(at, ptr::from_ref(src).cast::<u8>().read()) }
+}
+
 /// What a region can store: plain data, [`Near`] pointers, and [`#[flat]`](crate::flat) types.
 ///
 /// Implement it with `#[flat]`, and not by hand.
@@ -524,13 +520,12 @@ unsafe fn read_len<O: Offset, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize
 /// | `u8` to `u64`, `i8` to `i64`, `NonZero` of these, `f32`, `f64`, `bool`, `char` | [`Place<'e, Self, S>`] |
 /// | the numbers of [`puns::num`], but not its `NonZero` | [`Place<'e, Self, S>`] |
 /// | `[T; N]` of a `T: Flat` | [`Place<'e, Self, S>`] |
-/// | `Near<[T], O>`, `Near<str, O>`, `Option<Near<T, O>>` | [`Place<'e, Self, S>`] |
+/// | `Near<[T], O>`, `Near<str, O>`, `Option<T>` of a `T: Flat` | [`Place<'e, Self, S>`] |
 /// | [`Infallible`], as a field of a variant that is never made | [`Place<'e, Self, S>`] |
 /// | `Near<T, O>` | that of the `T` |
 /// | a `#[flat]` type | generated |
 ///
-/// An `Option` holds a pointer to one value, and not a list or a string, which can be empty
-/// instead. A stored type is `'static`: it borrows nothing.
+/// A stored type is `'static`: it borrows nothing.
 ///
 /// # Compile-time errors
 ///
@@ -538,6 +533,9 @@ unsafe fn read_len<O: Offset, S: Storage>(buf: *mut Bump<S>, at: usize) -> usize
 ///
 /// - is aligned to more than 8 bytes, has no bytes, or has something to drop, as a `String` has;
 /// - holds a pointer to a type whose own pointers reach less (see [`Offset`](Offset#width)).
+///
+/// Neither loading, nor reading behind a pointer, compiles for a type with an `Option` whose layout
+/// `puns` cannot tell, such as that of a [`puns::num::u8in`].
 ///
 /// # Safety
 ///
@@ -637,10 +635,10 @@ pub unsafe trait Flat: Pun + Sized + 'static {
   unsafe fn shift(base: *mut u8, at: usize, d: isize);
 }
 
-/// The stored types that a [`Place`] of them derefs to: plain data, arrays and optional pointers.
-/// The place of a list derefs to the slice, and the one of a string to the `str`.
+/// The stored types that a [`Place`] of them derefs to: plain data, arrays and optional values. The
+/// place of a list derefs to the slice, and the one of a string to the `str`.
 ///
-/// `Copy` alone cannot tell them from an optional pointer: for the compiler, `Option<Near<..>>`
+/// `Copy` alone cannot tell them from an optional value: for the compiler, `Option<Near<..>>`
 /// may become `Copy`.
 pub trait AsSelf: Flat {}
 
@@ -925,32 +923,37 @@ unsafe impl<O: Offset> Flat for Near<str, O> {
   }
 }
 
-// SAFETY: `None` is a zero offset; `Some` is the `Near`.
-unsafe impl<T: Flat, O: Offset> Flat for Option<Near<T, O>> {
-  place!(fits_behind::<T, O>());
-  const REACH: u64 = O::LIMIT;
+/// Where a `Some` holds its value.
+pub const fn some_offset<T: Flat>() -> usize {
+  const { variant_offset::<Option<T>>(1, 0) }
+}
+
+// SAFETY: `None` holds nothing; the pointers of a `Some` are those of its value.
+unsafe impl<T: Flat> Flat for Option<T> {
+  place!(fits::<Self>());
+  const REACH: u64 = T::REACH;
   unsafe fn store<S: Storage>(&self, sink: &mut Sink<S>, at: usize) {
-    offset::<O>();
-    // SAFETY: the caller allocated `at` for a `Near`; `None` is a zero offset.
+    // SAFETY: the caller allocated `at` for an `Option<T>`, which holds a `T` at that offset.
     unsafe {
-      match self {
-        Some(near) => near.store(sink, at),
-        None => sink.write(at, O::from_isize(0)),
+      if let Some(value) = self {
+        value.store(sink, at + some_offset::<T>());
+        write_tag::<Self, 1, _>(sink, at);
+      } else {
+        write_tag::<Self, 0, _>(sink, at);
       }
     }
   }
   unsafe fn shift(base: *mut u8, at: usize, d: isize) {
-    offset::<O>();
-    // SAFETY: per the caller, an `Option<Near<T, O>>` at `at`: an `O`, zero for `None`, which
-    // aims nowhere and stays zero.
+    // SAFETY: per the caller, a valid `Option<T>` is at `at`, and a `Some` holds a `T` at that
+    // offset.
     unsafe {
-      if base.add(at).cast::<O>().read_unaligned().to_isize() != 0 {
-        moved::<O>(base, at, d);
+      if (*base.add(at).cast::<Self>()).is_some() {
+        T::shift(base, at + some_offset::<T>(), d);
       }
     }
   }
 }
-impl<T: Flat, O: Offset> AsSelf for Option<Near<T, O>> {}
+impl<T: Flat> AsSelf for Option<T> {}
 
 /// Re-aims the `O` of the pointer at `at` in the buffer at `base` by `d` bytes.
 ///
@@ -1056,7 +1059,7 @@ unsafe impl<T, S: Storage> Slot<T> for Blank<'_, T, S> {
 /// |---|---|
 /// | any `T` | a `T`, a `&T`, which is copied with what it points to, or an [`Old<'_, T>`](crate::Old), which moves |
 /// | `Near<T, O>` | [`Near::new(e)`](Near::new) |
-/// | `Option<Near<T, O>>` | `None`, or [`option(o)`](option) of an `Option` of a builder |
+/// | `Option<T>` | `None`, or [`option(o)`](option) of an `Option` of a builder |
 /// | `Near<[T], O>` | an array, a tuple of up to 16 elements, `()`, a `&[T]`, or [`Near::from_iter(iter)`](Near::from_iter) |
 /// | `Near<str, O>` | a `&str` |
 /// | `[T; N]` | a tuple of its elements, for up to 16 |
@@ -1254,22 +1257,25 @@ impl<T: Flat, O: Offset, E: Emit<T>> Emit<Near<T, O>> for New<E> {
 struct Optional<E>(Option<E>);
 
 #[diagnostic::do_not_recommend]
-impl<T: Flat, O: Offset, E: Emit<T>> Emit<Option<Near<T, O>>> for Optional<E> {
-  fn emit<S: Slot<Option<Near<T, O>>>>(self, mut slot: S) -> S::Written {
-    let Some(value) = self.0 else { return None::<Near<T, O>>.emit(slot) };
-    // SAFETY: a `Some` has the bytes of its `Near`.
+impl<T: Flat, E: Emit<T::Value>> Emit<Option<T>> for Optional<E> {
+  fn emit<S: Slot<Option<T>>>(self, mut slot: S) -> S::Written {
+    let Some(value) = self.0 else { return None::<T>.emit(slot) };
+    // SAFETY: the place is allocated for an `Option<T>`, which holds a `T` at that offset. The tag of
+    // a `Some` is written once that value is.
     unsafe {
       let (sink, at) = slot.open();
-      Emit::<Near<T, O>>::emit(New(value), Blank::new(sink, at));
+      T::wrap(value).emit(Blank::new(sink, at + some_offset::<T>()));
+      write_tag::<Option<T>, 1, _>(sink, at);
       slot.written()
     }
   }
 }
 
-/// Returns the builder of an optional pointer, from an `Option` of a builder of its pointee.
+/// Returns the builder of an `Option`, from an `Option` of a builder of what it holds.
 ///
-/// The `Option` can be known only at run time, such as what [`take`](crate::Place::take) returns. A
-/// `None` that is known when compiling is written as it is.
+/// For a pointer, that is a builder of its pointee, as for a field. The `Option` can be known only
+/// at run time, such as what [`take`](crate::Place::take) returns. A `None`, and a `Some` that holds
+/// no pointer, are written as they are.
 ///
 /// # Examples
 ///
@@ -1277,22 +1283,20 @@ impl<T: Flat, O: Offset, E: Emit<T>> Emit<Option<Near<T, O>>> for Optional<E> {
 /// use nearest::{Near, Region, flat, option};
 ///
 /// #[flat]
-/// struct Node { value: u32, next: Option<Near<Node>> }
+/// struct Node { id: Option<u32>, tags: Option<Near<[u8]>>, next: Option<Near<Node>> }
 ///
-/// let two = Node::new(2, option(Some(Node::new(3, None))));
-/// let mut r = Region::new(Node::new(1, option(Some(two))));
+/// let two = Node::new(None, None, option(Some(Node::new(Some(3), option(Some([1, 2])), None))));
+/// let mut r = Region::new(Node::new(Some(1), None, option(Some(two))));
 /// // Takes the second node out. What follows it, if anything, takes its place.
 /// let n = r.edit();
 /// let rest = n.next().as_mut().and_then(|two| two.next().take());
 /// n.next().set(option(rest));
 /// let next = r.next.as_ref().unwrap();
-/// assert_eq!((next.value, next.next.is_none()), (3, true));
+/// assert_eq!((next.id, next.tags.as_deref()), (Some(3), Some(&[1, 2][..])));
 /// ```
 // It is a function, and not an `Emit` for the `Option` of a builder, which would leave the type of
 // a plain `None` open.
-pub const fn option<T: Flat, O: Offset>(
-  value: Option<impl Emit<T>>,
-) -> impl Emit<Option<Near<T, O>>> {
+pub const fn option<T: Flat>(value: Option<impl Emit<T::Value>>) -> impl Emit<Option<T>> {
   Optional(value)
 }
 

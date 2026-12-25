@@ -3,7 +3,7 @@
 
 use std::mem;
 
-use proc_macro2::{Delimiter, Group, Ident, Literal, Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::{
   Attribute, Data, DeriveInput, Error, Fields, GenericArgument, GenericParam, LitStr, Member,
@@ -122,7 +122,6 @@ impl Flat {
         if e.variants.is_empty() {
           return Err(Error::new_spanned(ident, "`#[flat]` enums need at least one variant"));
         }
-        let fieldless = e.variants.iter().all(|v| v.fields.is_empty());
         let mut ctors = vec![];
         let variant = |(index, v): (usize, &mut syn::Variant)| {
           let rename = take_args(&mut v.attrs, Place::Variant, Args::default())?.rename;
@@ -132,18 +131,7 @@ impl Flat {
           }
           let ctor = constructor(&v.fields, rename, snake(&v.ident), &mut ctors)?;
           let name = &v.ident;
-          // Without fields, the tag that the compiler gives to the name of the variant.
-          let tag = if fieldless {
-            quote!(Self::#name {} as ::core::primitive::u8)
-          } else {
-            Literal::u8_suffixed(index as u8).to_token_stream()
-          };
-          let tag = quote! {
-            ::nearest::Emit::<::core::primitive::u8>::emit(
-              #tag,
-              ::nearest::__private::Blank::new(__sink, __at),
-            );
-          };
+          let tag = quote!(::nearest::__private::write_tag::<#this, #index, _>(__sink, __at););
           let (title, name) = (format!("`{ident}::{name}`"), Some(name.clone()));
           let read = Variant { name, index, title, ctor, tag, ..Variant::default() };
           read.with_fields(&mut v.fields, &this, &params)
@@ -239,13 +227,8 @@ impl Flat {
 
   /// What the compiler must say of the type before anything of it is written or edited.
   fn check(&self) -> TokenStream {
-    let (this, n) = (&self.this, self.variants.len());
-    let tags = match (self.is_enum(), self.has_fields()) {
-      (false, _) => None,
-      (true, false) => Some(quote!(::nearest::__private::byte_tag::<#this>();)),
-      (true, true) => Some(quote!(::nearest::__private::numbered::<#this, #n>();)),
-    };
-    quote!(::nearest::__private::fits::<#this>(); #tags)
+    let this = &self.this;
+    quote!(::nearest::__private::fits::<#this>();)
   }
 
   /// The builder of a variant with fields, a struct of the builders of its fields, and the
@@ -387,6 +370,11 @@ impl Flat {
         }
       }
     });
+    let store = if self.is_enum() && !self.has_fields() {
+      quote!(::nearest::__private::copy_tag(self, __sink, __at))
+    } else {
+      quote!(match self { #(#store)* })
+    };
     // SAFETY: the caller has a valid `X` at `at`. The variant is read there by its name, so it is
     // one of the type that the compiler has.
     let shift = variants.iter().map(|v| {
@@ -432,7 +420,7 @@ impl Flat {
         ) {
           #check
           unsafe {
-            match self { #(#store)* }
+            #store
           }
         }
         unsafe fn shift(

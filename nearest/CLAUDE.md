@@ -60,7 +60,7 @@ at any address: those that it accepts at 4 modulo 8 may be none of a region
 | Stored | Its bytes |
 |---|---|
 | `Near<T, O>` | a `NonZero<O>`: the address of the pointee less its own |
-| `Option<Near<T, O>>` | an `O`, 0 for `None` |
+| `Option<T>` | as the compiler lays it out, which `puns` finds: that of a `Near<T, O>` is an `O`, 0 for `None` |
 | behind a `Near<str, O>` | an `O` length, aligned to `w`, where the pointer leads, then the text |
 | behind a `Near<[T], O>` | an `O` capacity, an `O` length, where the pointer leads, then the elements, aligned to `max(w, align_of::<T>())` |
 | a `#[flat]` struct | as `#[repr(C)]`, or `#[repr(transparent)]` where the user wrote it |
@@ -327,9 +327,9 @@ An attribute below `#[flat]` may change the type after the macro has read it, an
 in the type of a field can mean something else inside the generated code. So `unsafe` code relies on
 nothing that the text alone says:
 
-- The offsets come from `offset_of!` and `variant_offset`. The tags are the numbers of the variants,
-  which `numbered` compares with those of the compiled type. Where no variant has fields, they come
-  from the variant itself, and `byte_tag` checks that it is one byte.
+- The offsets come from `offset_of!` and `variant_offset`, and `write_tag` writes the tag that the
+  layout of the compiled type gives to a variant. An enum without fields is copied as its one byte
+  (`copy_tag`).
 - The type of each field is written once, in an `impl Field<I, K> for X` beside `X`, where it means
   what it means in `X` (`a_field_is_moved_as_the_type_that_it_has`). All `unsafe` code names it by
   that impl. The signatures and the builders write it again, and the compiler compares it there with
@@ -351,8 +351,9 @@ nothing that the text alone says:
 
 The macro reads the text of a type in two cases, where nothing else tells. A field written `T`,
 `Near<T>` or `Near<T, O>`, with `T` a type parameter, takes an `impl Emit<T>`: the argument infers
-`T` only where the parameter names it, and not through `Flat::Value` (E0283). And `#[flat(into)]` is
-refused on a field written as a pointer.
+`T` only where the parameter names it, and not through `Flat::Value` (E0283). An `Option<Near<T>>`
+infers none from `option(Some(5))`, so the call names it, as in `X::<u32>::new(option(Some(5)))`.
+And `#[flat(into)]` is refused on a field written as a pointer.
 
 ## Moving values
 
@@ -365,6 +366,8 @@ refused on a field written as a pointer.
 - `update` does the same around a closure (`Place::swap_in`). Its `Old` lives for the borrow of the
   handle, not for `'e`. So one that leaves the closure keeps every handle of the region borrowed,
   and cannot be written into the region after the old value moved back.
+- `take` of an `Option` gives the `Old` of what it holds: the pointee of a pointer, which stays
+  where it is, or another value, which moves to fresh bytes as in `replace`.
 - An `Old` is the `Bump` and the position of a value that left its place. Written into its own
   region it moves, and into another one it is copied, with all that it points to. It is not `Clone`,
   so [the pointees form a tree](#the-pointees-form-a-tree). It cannot be read: nothing ties it to
@@ -486,9 +489,10 @@ numbers and offsets in the byte order of their types. It has no header and no ve
   panics, is lost.
 - **`from_bytes_in`** copies first and checks the copy, so that the bytes may have any alignment.
   Its `unsafe` steps are that copy and the slice of the copied bytes. `view` has none.
-- **The depth of the data** costs no recursion, and a check takes no memory from its caller. `puns`
-  keeps the pointees that wait in its own frame, and stops with `puns::Error::Limit` when it has no
-  room for more, which valid bytes can cause too (`a_check_stops_where_too_many_pointees_wait`).
+- **The depth of the data** costs no recursion, and a check takes no memory from its caller. Any
+  number of pointees may wait for theirs (`a_check_takes_any_number_of_pointees_that_wait`): `puns`
+  nests a loop of its own for those that do not fit in its frame, and `puns::Error::Limit` says at
+  which bounds it stops.
 - **Elements of which every bit pattern is a value** are not walked, so a large table of numbers is
   ready at once.
 

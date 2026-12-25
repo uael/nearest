@@ -3,7 +3,7 @@ use nearest::{Region, flat};
 use test_macros::becomes;
 
 #[flat]
-#[becomes(#[repr(u8, align(2))] enum Side { Left, Right })]
+#[becomes(#[repr(u16)] enum Side { Left, Right })]
 enum Side {
   Left,
   Right,
