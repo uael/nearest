@@ -1,4 +1,5 @@
 use std::{
+  cell::Cell,
   collections::hash_map::DefaultHasher,
   convert::Infallible,
   hash::{Hash, Hasher},
@@ -6,7 +7,7 @@ use std::{
   panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use nearest::{Edit, Emit, Flat, Near, Offset, flat, option};
+use nearest::{Edit, Emit, Flat, Near, Offset, Slot, flat, option};
 
 /// A region in the storage under test, `Store`: a block of the global allocator
 /// (`integration.rs`), or of an allocator written in the test (`user_alloc.rs`).
@@ -1165,9 +1166,8 @@ fn builders_compose() {
 /// Writes nothing and panics.
 struct Boom;
 
-// SAFETY: never returns.
-unsafe impl<T: Flat> Emit<T> for Boom {
-  unsafe fn emit<S: nearest::Storage>(self, _: &mut nearest::__private::Sink<S>, _: usize) {
+impl<T: Flat> Emit<T> for Boom {
+  fn emit<S: Slot<T>>(self, _: S) -> S::Written {
     panic!("boom")
   }
 }
@@ -1847,6 +1847,71 @@ fn a_region_built_in_one_pass_is_as_its_copy() {
     let [r, known]: [Region<Near<[Near<u8>]>>; 2] =
       [false, true].map(|known| region(list(known, (0..n).map(|i| Near::new(i as u8)))));
     assert_eq!(r.as_bytes(), known.as_bytes(), "{n} bytes");
+  }
+}
+
+/// A builder of the user can be an item of the list that it writes, as in a parser that calls itself.
+/// Lists that grow in one another, at any depth, have the bytes of a copy.
+#[test]
+fn a_builder_of_the_user_nests_in_itself() {
+  #[flat]
+  #[derive(Debug, PartialEq)]
+  enum Tree {
+    Leaf(u32),
+    Text(Near<str>),
+    Node(Near<[Tree]>),
+  }
+  /// A tree of the numbers that `next` returns, at most `depth` deep.
+  struct Grow<'a> {
+    next: &'a dyn Fn() -> u32,
+    depth: u32,
+  }
+  impl Emit<Tree> for Grow<'_> {
+    fn emit<S: Slot<Tree>>(self, slot: S) -> S::Written {
+      let Self { next, depth } = self;
+      let n = next();
+      match n % 4 {
+        0 => Tree::Leaf(n).emit(slot),
+        1 => Tree::text(&*"ab".repeat(n as usize % 5)).emit(slot),
+        _ if depth == 0 => Tree::Leaf(n).emit(slot),
+        _ => {
+          let kids = (0..next() % 7).map(|_| Grow { next, depth: depth - 1 });
+          Tree::node(list(false, kids)).emit(slot)
+        }
+      }
+    }
+  }
+  /// The same tree, without a region.
+  fn show(tree: &Tree) -> String {
+    match tree {
+      Tree::Leaf(n) => n.to_string(),
+      Tree::Text(text) => format!("{:?}", &**text),
+      Tree::Node(kids) => format!("{:?}", kids.iter().map(show).collect::<Vec<_>>()),
+    }
+  }
+  fn expect(next: &dyn Fn() -> u32, depth: u32) -> String {
+    let n = next();
+    match n % 4 {
+      1 => format!("{:?}", "ab".repeat(n as usize % 5)),
+      2 | 3 if depth > 0 => {
+        format!("{:?}", (0..next() % 7).map(|_| expect(next, depth - 1)).collect::<Vec<_>>())
+      }
+      _ => n.to_string(),
+    }
+  }
+  for seed in 0_u32..if cfg!(miri) { 4 } else { 200 } {
+    let numbers = || {
+      let state = Cell::new(seed);
+      move || {
+        state.set(state.get().wrapping_mul(1_103_515_245).wrapping_add(12_345));
+        state.get() >> 16
+      }
+    };
+    let depth = if cfg!(miri) { 4 } else { 8 };
+    let r = region(Grow { next: &numbers(), depth });
+    assert_eq!(show(&r), expect(&numbers(), depth), "seed {seed}");
+    assert_eq!(r.as_bytes(), region(&*r).as_bytes(), "seed {seed}");
+    assert_eq!(*Region::<Tree>::load(r.as_bytes().unwrap()).unwrap(), *r);
   }
 }
 

@@ -17,15 +17,15 @@ follows its pointers. The loaders check bytes with it alone.
 
 ## Public items
 
-- The attribute `#[flat]`, the traits `Flat`, `Emit`, `Handle`, `Offset` and `Storage`, the types
-  `Near`, `Region`, `Buf`, `Word`, `Place`, `Plain`, `Old` and `Error`, the alias `Edit`, the
+- The attribute `#[flat]`, the traits `Flat`, `Emit`, `Slot`, `Handle`, `Offset` and `Storage`, the
+  types `Near`, `Region`, `Buf`, `Word`, `Place`, `Plain`, `Old` and `Error`, the alias `Edit`, the
   functions `option`, `view` and `view_unchecked`, and the crate `puns`, so that a user has the
   derive and the `puns::num` of the version that `nearest` uses. Add an item only when it has a user
   and the others cannot do its work.
 - Hidden, for the code that the macro writes: `nearest::__private`, `Place::{new, field, value,
-  value_mut}`, `Handle::place`, and the items of `Flat` and `Emit` that their docs do not show. A
-  hidden function of a handle takes no `self`, since a method would hide one of the value, such as
-  the `get` of a slice.
+  value_mut}`, `Handle::place`, and the items of `Flat`, `Emit` and `Slot` that their docs do not
+  show. A hidden function of a handle takes no `self`, since a method would hide one of the value,
+  such as the `get` of a slice.
 - Public in a private module, because a bound of a public item names them: `aim::Pointee<O>` (see
   [Pointers and `puns`](#pointers-and-puns)), `flat::AsSelf`, for the `Deref` of a `Place` to its
   `T`, and `near::Pinned`, for the `Unpin` of a `Near`. A user can neither name nor implement them.
@@ -199,6 +199,14 @@ with a handle of it, and an `Old` of the same region is moved, not copied. A mov
 only writes the destination, and allocates nothing. `List::slide` moves a tail onto itself, and
 zeroes what it leaves.
 
+### A builder writes its place
+
+`Emit` is safe to implement, and a region relies on what `emit` wrote. So `emit` is generic over its
+slot, `S: Slot<T>`, and returns an `S::Written`, of which it knows nothing. Only `Slot::written`
+gives one, a hidden `unsafe fn` that takes the slot. So a builder of the user gives its slot to
+another builder, or does not return. The proof of another place has another type
+(`tests/compile-fail/emit_proof_of_another_place.rs`), and a slot of the user is an `unsafe impl`.
+
 ### A panic leaves a valid value
 
 A place is unchanged or holds the complete new value: list lengths are written after the element,
@@ -308,7 +316,7 @@ which name the types of the fields. The rest is in a `const _`:
 
 - **Builders.** `XInit` is the builder of a struct, and `new` returns one: both compile to the same
   code. A variant has a builder of its own, which writes the tag first. They are structs, since a
-  closure cannot be generic over the storage that `Emit::emit` is.
+  closure cannot be generic over the slot, as `Emit::emit` is.
 - **The handle of a variant with several fields** is one, with a method per field, since two handles
   cannot be live at once. It is a `Place` of a type that is not `Flat`, so it has no `set`, and the
   variant cannot change under it. `__private::Variant<I>` names it.

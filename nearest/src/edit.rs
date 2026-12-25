@@ -8,10 +8,10 @@ use core::{
 };
 
 use crate::{
-  Emit, Flat, Near, Offset, Storage,
+  Emit, Flat, Near, Offset, Slot, Storage,
   flat::{
-    AsSelf, Bump, List, Sink, aim, bring, detach, fits, fits_behind, move_elems, relocate, swap,
-    write_copy,
+    AsSelf, Blank, Bump, List, Sink, aim, bring, detach, fits, fits_behind, move_elems, relocate,
+    swap, write_copy,
   },
 };
 
@@ -229,7 +229,7 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
       ptr::copy_nonoverlapping(Bump::ptr(buf).add(at), old, size_of::<T>());
     }
     // SAFETY: `at` holds a `T`, which the new one replaces.
-    unsafe { value.emit(&mut Sink::new(buf), at) };
+    unsafe { value.emit(Blank::new(&mut Sink::new(buf), at)) };
     mem::forget(restore);
   }
 
@@ -351,7 +351,7 @@ impl<'e, T: Flat, S: Storage + 'e> Place<'e, T, S> {
     let restore = Restore::<T, S> { buf, at, kept, _t: PhantomData };
     let value = f(buf, kept);
     // SAFETY: `at` holds a `T`; the old value is no longer reachable from it.
-    unsafe { value.emit(&mut Sink::new(buf), at) };
+    unsafe { value.emit(Blank::new(&mut Sink::new(buf), at)) };
     mem::forget(restore);
     (buf, kept)
   }
@@ -554,23 +554,25 @@ pub struct Old<
   _e: PhantomData<(&'e mut (), T)>,
 }
 
-// SAFETY: in its own region the value moves: its bytes are copied with re-aimed pointers, and
+// In its own region the value moves: its bytes are copied with re-aimed pointers, and
 // nothing else owns its pointees, since the value left its place. Anywhere else it is a deep copy
 // from its own region, which is borrowed for `'e` and where an edit only appends, so that nothing
 // writes over it. The sink is of its own region if it is at the address of that region's `Bump`,
 // which no other `Bump` shares. While the copy runs the code of the other storage, `hold` keeps the
 // bytes that it reads where they are.
-unsafe impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
-  unsafe fn emit<Z: Storage>(self, sink: &mut Sink<Z>, at: usize) {
-    // SAFETY: `at` is allocated for a `T`; `buf` is live while `'_` is.
+impl<T: Flat, S: Storage> Emit<T> for Old<'_, T, S> {
+  fn emit<Z: Slot<T>>(self, mut slot: Z) -> Z::Written {
+    // SAFETY: see above. The place is allocated for a `T`, and `buf` is live while `'_` is.
     unsafe {
+      let (sink, at) = slot.open();
       if ptr::addr_eq(self.buf, sink.buf()) {
-        relocate::<T, Z>(sink.buf(), self.at, at);
+        relocate::<T, _>(sink.buf(), self.at, at);
         sink.moved += usize::from(const { T::LAYOUT.holds_eager_aims() });
       } else {
         let _held = Bump::hold(self.buf);
         write_copy(&*Bump::ptr(self.buf).add(self.at).cast::<T>(), sink, at);
       }
+      slot.written()
     }
   }
 }
@@ -690,7 +692,7 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Near<[T], O>, S> {
       }
     }
     // SAFETY: element `len` is spare room; the length is written only once it is complete.
-    unsafe { value.emit(&mut sink, list.elem::<T>(list.len)) };
+    unsafe { value.emit(Blank::new(&mut sink, list.elem::<T>(list.len))) };
     (buf, list)
   }
 
@@ -1099,7 +1101,7 @@ impl<'e, T: Flat, O: Offset, S: Storage + 'e> Place<'e, Option<Near<T, O>>, S> {
     unsafe {
       let mut sink = Sink::new(buf);
       let t = sink.alloc(size_of::<T>(), align_of::<T>(), 0);
-      value.emit(&mut sink, t);
+      value.emit(Blank::new(&mut sink, t));
       sink.link::<O>(at, t);
       T::reference(T::edit(buf, t))
     }

@@ -138,7 +138,12 @@ impl Flat {
           } else {
             Literal::u8_suffixed(index as u8).to_token_stream()
           };
-          let tag = quote!(::nearest::Emit::<::core::primitive::u8>::emit(#tag, __sink, __at););
+          let tag = quote! {
+            ::nearest::Emit::<::core::primitive::u8>::emit(
+              #tag,
+              ::nearest::__private::Blank::new(__sink, __at),
+            );
+          };
           let (title, name) = (format!("`{ident}::{name}`"), Some(name.clone()));
           let read = Variant { name, index, title, ctor, tag, ..Variant::default() };
           read.with_fields(&mut v.fields, &this, &params)
@@ -270,17 +275,21 @@ impl Flat {
     let builder = quote! {
       #decl
       #hide
-      unsafe impl #impl_params ::nearest::Emit<#this> for #name<#(#params),*> #wheres {
-        unsafe fn emit<__NearestStorage: ::nearest::Storage>(
+      impl #impl_params ::nearest::Emit<#this> for #name<#(#params),*> #wheres {
+        fn emit<__NearestSlot: ::nearest::Slot<#this>>(
           self,
-          __sink: &mut ::nearest::__private::Sink<__NearestStorage>,
-          __at: ::core::primitive::usize,
-        ) {
+          mut __slot: __NearestSlot,
+        ) -> __NearestSlot::Written {
           #check
           let Self { #(#members: #binds),* } = self;
           unsafe {
+            let (__sink, __at) = ::nearest::Slot::open(&mut __slot);
             #tag
-            #(::nearest::Emit::<#homes>::emit(#writes, __sink, __at + #offsets);)*
+            #(::nearest::Emit::<#homes>::emit(
+              #writes,
+              ::nearest::__private::Blank::new(__sink, __at + #offsets),
+            );)*
+            ::nearest::Slot::written(__slot)
           }
         }
       }

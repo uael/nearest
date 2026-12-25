@@ -57,13 +57,13 @@ help: the trait `Flat` is implemented for `[T; N]`
   | unsafe impl<T: Flat, const N: usize> Flat for [T; N] {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: required for `Option<Near<[u32]>>` to implement `Flat`
-note: required by a bound in `nearest::Emit::emit`
+note: required by a bound in `emit`
  --> src/flat.rs
   |
-  | pub unsafe trait Emit<T: Flat> {
-  |                          ^^^^ required by this bound in `Emit::emit`
-...
-  |   unsafe fn emit<S: Storage>(self, sink: &mut Sink<S>, at: usize);
+  | pub trait Emit<T: Flat> {
+  |                   ^^^^ required by this bound in `Emit::emit`
+  |   /// Writes the value, by giving `slot` to the `emit` of another builder.
+  |   fn emit<S: Slot<T>>(self, slot: S) -> S::Written;
   = note: this error originates in the attribute macro `flat` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: a region cannot store `[u32]`

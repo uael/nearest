@@ -5,7 +5,6 @@
 
 use std::{
   alloc::{AllocError, Allocator, Global, Layout},
-  cell::Cell,
   mem::MaybeUninit,
   ptr::NonNull,
 };
